@@ -20,7 +20,12 @@ import type {
   Task,
   TaskStatus,
 } from "@/lib/types";
-import { EMPLOYEE_COLORS, normalizeTaskStatus } from "@/lib/types";
+import {
+  EMPLOYEE_COLORS,
+  normalizeAccountKey,
+  normalizePostStatus,
+  normalizeTaskStatus,
+} from "@/lib/types";
 import {
   cloudRemove,
   cloudSaveSettings,
@@ -80,28 +85,27 @@ function normalizeDiverse(item: DiverseIdea): DiverseIdea {
 }
 
 function normalizePost(post: Post): Post {
-  // "idea" foi removido — posts antigos viram rascunho
-  const raw = post.status as string;
-  const status: PostStatus =
-    raw === "idea" || !["draft", "approved", "rejected", "published"].includes(raw)
-      ? "draft"
-      : (raw as PostStatus);
+  const rawStatus = post.status as string;
+  const status = normalizePostStatus(rawStatus);
   return {
     ...post,
+    account: normalizeAccountKey(post.account as string),
     status,
     media: Array.isArray(post.media) ? post.media : [],
     rejectionReason: post.rejectionReason || "",
+    publishError:
+      post.publishError || (rawStatus === "rejected" ? post.rejectionReason : undefined),
     approvedAt:
       post.approvedAt ||
-      (status === "approved" || status === "published" ? post.createdAt : undefined),
+      (status === "published" ? post.createdAt : undefined),
   };
 }
 
 function withApprovalStamp(prev: Post, patch: Partial<Post>): Partial<Post> {
   const nextStatus = patch.status ?? prev.status;
   const becomingApproved =
-    nextStatus === "approved" &&
-    prev.status !== "approved" &&
+    nextStatus === "publishing" &&
+    prev.status !== "publishing" &&
     prev.status !== "published";
   let next = { ...patch };
   if (becomingApproved && !prev.approvedAt && !patch.approvedAt) {
@@ -110,9 +114,9 @@ function withApprovalStamp(prev: Post, patch: Partial<Post>): Partial<Post> {
   if (patch.status === "published" && !prev.approvedAt && !patch.approvedAt) {
     next = { ...next, approvedAt: new Date().toISOString() };
   }
-  if (nextStatus === "rejected") {
+  if (nextStatus === "error") {
     // mantém o motivo; se saiu de reprovado, limpa
-  } else if (patch.status && patch.status !== "rejected") {
+  } else if (patch.status && patch.status !== "error") {
     next = { ...next, rejectionReason: "" };
   }
   return next;
@@ -310,7 +314,7 @@ export const useMarketingStore = create<MarketingState>()(
         }
       },
       addPost: (input) => {
-        const status = input.status || "draft";
+        const status = input.status || "scheduled";
         const title =
           input.polishTitleOnSave === false
             ? input.title.trim()
@@ -330,9 +334,9 @@ export const useMarketingStore = create<MarketingState>()(
           media: input.media ?? [],
           assigneeId: input.assigneeId,
           rejectionReason:
-            status === "rejected" ? input.rejectionReason?.trim() || "" : "",
+            status === "error" ? input.rejectionReason?.trim() || "" : "",
           approvedAt:
-            status === "approved" || status === "published"
+            status === "publishing" || status === "published"
               ? new Date().toISOString()
               : undefined,
         };
@@ -359,7 +363,7 @@ export const useMarketingStore = create<MarketingState>()(
             tag: `post-approved-${post.id}`,
           });
         }
-        if (post.status === "rejected") {
+        if (post.status === "error") {
           void notifyWindows({
             title: "Post reprovado",
             body: post.rejectionReason || post.title,
@@ -380,9 +384,9 @@ export const useMarketingStore = create<MarketingState>()(
         const newlyApproved =
           Boolean(stamped.approvedAt) &&
           !prev.approvedAt &&
-          (next.status === "approved" || next.status === "published");
+          (next.status === "publishing" || next.status === "published");
         const newlyRejected =
-          next.status === "rejected" && prev.status !== "rejected";
+          next.status === "error" && prev.status !== "error";
         const assigneeChanged =
           typeof stamped.assigneeId !== "undefined" &&
           stamped.assigneeId !== prev.assigneeId &&

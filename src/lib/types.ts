@@ -1,7 +1,7 @@
-export type AccountKey = "franquias" | "mg_cnh";
+export type AccountKey = "nexalab";
 export type IdeaTarget = AccountKey | "both";
-export type PostFormat = "reels" | "carrossel" | "stories" | "feed";
-export type PostStatus = "draft" | "approved" | "rejected" | "published";
+export type PostFormat = "feed" | "reels";
+export type PostStatus = "scheduled" | "publishing" | "published" | "error";
 
 export type Account = {
   key: AccountKey;
@@ -57,6 +57,10 @@ export type Post = {
   rejectionReason?: string;
   /** Funcionário responsável pelo post. */
   assigneeId?: string;
+  metaMediaId?: string;
+  metaPublishId?: string;
+  publishError?: string;
+  idempotencyKey?: string;
 };
 
 export type SessionUser = {
@@ -155,47 +159,52 @@ export const EMPLOYEE_COLORS = [
 
 export const ACCOUNTS: Account[] = [
   {
-    key: "franquias",
-    name: "Franquias",
-    handle: "@mgmultas.franquias",
+    key: "nexalab",
+    name: "Nexa Lab",
+    handle: "@nexalab.co",
     color: "#BAFF23",
-  },
-  {
-    key: "mg_cnh",
-    name: "App MG CNH",
-    handle: "@app.mgcnh",
-    color: "#76BD94",
   },
 ];
 
 export const STATUS_LABEL: Record<PostStatus, string> = {
-  draft: "Rascunho",
-  approved: "Aprovado",
-  rejected: "Reprovado",
+  scheduled: "Agendado",
+  publishing: "Publicando",
   published: "Publicado",
+  error: "Erro",
 };
 
 export const FORMAT_LABEL: Record<PostFormat, string> = {
-  reels: "Reels",
-  carrossel: "Carrossel",
-  stories: "Stories",
   feed: "Feed",
+  reels: "Reels",
 };
 
 export const STATUS_ORDER: PostStatus[] = [
-  "draft",
-  "approved",
-  "rejected",
+  "scheduled",
+  "publishing",
   "published",
+  "error",
 ];
 
 /** Cor do indicador de status (ponto ao lado do rótulo). */
 export const STATUS_COLOR: Record<PostStatus, string> = {
-  draft: "#D97706",
-  approved: "#2563EB",
-  rejected: "#B4111F",
+  scheduled: "#2563EB",
+  publishing: "#D97706",
   published: "#16A34A",
+  error: "#B4111F",
 };
+
+export function normalizePostStatus(raw: string): PostStatus {
+  if (raw === "publishing" || raw === "published" || raw === "error") {
+    return raw;
+  }
+  if (raw === "rejected") return "error";
+  return "scheduled";
+}
+
+export function normalizeAccountKey(raw: string): AccountKey {
+  void raw;
+  return "nexalab";
+}
 
 export const DIVERSE_KIND_LABEL: Record<DiverseKind, string> = {
   post: "Post",
