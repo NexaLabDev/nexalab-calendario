@@ -399,7 +399,9 @@ export const useMarketingStore = create<MarketingState>()(
           posts: get().posts.map((p) => (p.id === id ? next : p)),
           approvedTotal,
         });
-        void cloudUpsert(COLLECTIONS.posts, id, next);
+        // Only the patched fields go to Firestore: writing the whole local post
+        // could overwrite fresher server-side state (e.g. status set by the cron).
+        void cloudUpsert(COLLECTIONS.posts, id, stamped, { clearUndefined: true });
         if (newlyApproved) void cloudSaveSettings({ approvedTotal });
 
         if (newlyApproved) {
@@ -448,7 +450,9 @@ export const useMarketingStore = create<MarketingState>()(
           ),
         });
         const post = get().posts.find((p) => p.id === id);
-        if (post) void cloudUpsert(COLLECTIONS.posts, id, post);
+        if (post) {
+          void cloudUpsert(COLLECTIONS.posts, id, { checklistDone: post.checklistDone });
+        }
       },
       setAllowedEmails: (emails) => {
         const allowedEmails = Array.from(
@@ -508,6 +512,9 @@ export const useMarketingStore = create<MarketingState>()(
           return;
         }
         const removed = target;
+        const affectedPostIds = get()
+          .posts.filter((p) => p.assigneeId === id)
+          .map((p) => p.id);
         const posts = get().posts.map((p) =>
           p.assigneeId === id ? { ...p, assigneeId: undefined } : p,
         );
@@ -522,9 +529,13 @@ export const useMarketingStore = create<MarketingState>()(
           set({ allowedEmails });
           void cloudSaveSettings({ allowedEmails });
         }
-        for (const p of posts.filter((x) => x.assigneeId === undefined)) {
-          const full = get().posts.find((x) => x.id === p.id);
-          if (full) void cloudUpsert(COLLECTIONS.posts, full.id, full);
+        for (const postId of affectedPostIds) {
+          void cloudUpsert(
+            COLLECTIONS.posts,
+            postId,
+            { assigneeId: undefined },
+            { clearUndefined: true },
+          );
         }
       },
       addTask: (input) => {

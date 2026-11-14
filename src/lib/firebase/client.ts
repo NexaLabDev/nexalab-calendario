@@ -1,6 +1,10 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from "firebase/firestore";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 
 const config = {
@@ -40,7 +44,16 @@ export function getFirebaseAuth() {
 export function getFirebaseDb() {
   const a = getApp();
   if (!a) return null;
-  if (!db) db = getFirestore(a);
+  if (!db) {
+    try {
+      // Firestore rejects `undefined` field values; ignore them instead of
+      // failing the whole write.
+      db = initializeFirestore(a, { ignoreUndefinedProperties: true });
+    } catch {
+      // Already initialized for this app (e.g. hot reload).
+      db = getFirestore(a);
+    }
+  }
   return db;
 }
 

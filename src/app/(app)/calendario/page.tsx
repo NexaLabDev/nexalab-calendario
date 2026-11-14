@@ -765,7 +765,7 @@ export default function CalendarioPage() {
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation();
-                            updatePost(post.id, { status: "scheduled" });
+                            updatePost(post.id, { status: "scheduled", publishError: undefined });
                           }}
                           className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-red-700"
                         >

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 
 const USAGE = `Uso:
@@ -11,7 +11,19 @@ const USAGE = `Uso:
     --caption-file ./legenda.txt \\
     --format reels \\
     --at 2026-12-01T18:00:00-03:00 \\
-    --idempotency aprovados/2026-12-01_video`;
+    --idempotency aprovados/2026-12-01_video
+
+  Mídia grande (> 4 MB; limite de corpo da Vercel): envie antes ao Vercel Blob
+  e passe a URL pública HTTPS em vez de --file:
+    --media-url https://xxxx.public.blob.vercel-storage.com/video.mp4
+
+  --at exige fuso horário explícito (Z ou ±hh:mm).`;
+
+// Vercel Functions reject request bodies above ~4.5 MB.
+const VERCEL_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
+
+const ISO_WITH_OFFSET =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
 
 const MIME_BY_EXTENSION = new Map([
   [".avif", "image/avif"],
@@ -37,7 +49,18 @@ function parseArgs(argv) {
       throw new Error(`Argumento inesperado: ${argument}`);
     }
     const name = argument.slice(2);
-    if (!["base", "token", "file", "caption-file", "format", "at", "idempotency"].includes(name)) {
+    if (
+      ![
+        "base",
+        "token",
+        "file",
+        "media-url",
+        "caption-file",
+        "format",
+        "at",
+        "idempotency",
+      ].includes(name)
+    ) {
       throw new Error(`Opção desconhecida: --${name}`);
     }
     const value = argv[index + 1];
@@ -48,14 +71,37 @@ function parseArgs(argv) {
     index += 1;
   }
 
-  for (const name of ["base", "token", "file", "caption-file", "format", "at"]) {
+  for (const name of ["base", "token", "caption-file", "format", "at"]) {
     if (!values[name]) throw new Error(`Opção obrigatória ausente: --${name}`);
+  }
+  if (values.file && values["media-url"]) {
+    throw new Error("Use --file ou --media-url, não ambos");
+  }
+  if (!values.file && !values["media-url"]) {
+    throw new Error("Opção obrigatória ausente: --file ou --media-url");
   }
   if (!["feed", "reels"].includes(values.format)) {
     throw new Error("--format deve ser feed ou reels");
   }
   if (Number.isNaN(Date.parse(values.at))) {
     throw new Error("--at deve ser uma data ISO 8601 válida");
+  }
+  if (!ISO_WITH_OFFSET.test(values.at)) {
+    throw new Error(
+      "--at deve incluir o fuso horário (Z ou ±hh:mm), ex.: 2026-12-01T18:00:00-03:00",
+    );
+  }
+
+  if (values["media-url"]) {
+    let mediaUrl;
+    try {
+      mediaUrl = new URL(values["media-url"]);
+    } catch {
+      throw new Error("--media-url deve ser uma URL válida");
+    }
+    if (mediaUrl.protocol !== "https:") {
+      throw new Error("--media-url deve usar https");
+    }
   }
 
   let base;
@@ -100,40 +146,56 @@ async function main() {
     return;
   }
 
-  const [media, caption] = await Promise.all([
-    readFile(options.file),
-    readFile(options["caption-file"], "utf8"),
-  ]);
-  const form = new FormData();
-  form.set(
-    "file",
-    new Blob([media], { type: mediaType(options.file) }),
-    basename(options.file),
-  );
-  form.set("caption", caption);
-  form.set("format", options.format);
-  form.set("scheduledAt", options.at);
-
+  const caption = await readFile(options["caption-file"], "utf8");
   const headers = { authorization: `Bearer ${options.token}` };
   if (options.idempotency) {
     headers["idempotency-key"] = options.idempotency;
+  }
+
+  let body;
+  if (options["media-url"]) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify({
+      caption,
+      format: options.format,
+      scheduledAt: options.at,
+      mediaUrl: options["media-url"],
+    });
+  } else {
+    const { size } = await stat(options.file);
+    if (size > VERCEL_BODY_LIMIT_BYTES && options.base.hostname !== "localhost") {
+      console.error(
+        `Aviso: ${options.file} tem ${(size / 1024 / 1024).toFixed(1)} MB; a Vercel rejeita corpos acima de ~4,5 MB (HTTP 413). Envie ao Vercel Blob e use --media-url.`,
+      );
+    }
+    const media = await readFile(options.file);
+    const form = new FormData();
+    form.set(
+      "file",
+      new Blob([media], { type: mediaType(options.file) }),
+      basename(options.file),
+    );
+    form.set("caption", caption);
+    form.set("format", options.format);
+    form.set("scheduledAt", options.at);
+    body = form;
   }
 
   const endpoint = new URL("/api/agency/posts", options.base);
   const response = await fetch(endpoint, {
     method: "POST",
     headers,
-    body: form,
+    body,
   });
   if (!response.ok) {
     throw new Error(`API ${response.status}: ${await responseMessage(response)}`);
   }
 
-  const body = await response.json();
-  if (!body || typeof body.postId !== "string" || !body.postId) {
+  const result = await response.json();
+  if (!result || typeof result.postId !== "string" || !result.postId) {
     throw new Error("Resposta da API não contém postId");
   }
-  console.log(body.postId);
+  console.log(result.postId);
 }
 
 main().catch((error) => {

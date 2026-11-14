@@ -86,6 +86,54 @@ imprime o `postId`. Reenvie o mesmo conteúdo com a mesma chave de idempotência
 O contrato completo está em
 [`agencia/INTEGRACAO_PAINEL.md`](agencia/INTEGRACAO_PAINEL.md).
 
+`--at` (e `scheduledAt` na API) **exige fuso horário explícito** (`Z` ou
+`±hh:mm`, ex.: `2026-12-01T18:00:00-03:00`); datas sem fuso são rejeitadas para
+evitar publicar 3 h antes (o servidor roda em UTC).
+
+### Mídia acima de ~4 MB (Reels)
+
+A Vercel limita o corpo das requisições a ~4,5 MB, então `--file` com um Reels
+típico falha com HTTP 413 em produção. Nesse caso, envie o arquivo antes ao
+Vercel Blob (por exemplo com `@vercel/blob`/`vercel blob put`, acesso público) e
+passe a URL HTTPS pública com `--media-url`, em vez de `--file`:
+
+```bash
+node scripts/agency-push-post.mjs \
+  --base https://SEU_PAINEL \
+  --token "$AGENCY_API_TOKEN" \
+  --media-url "https://XXXX.public.blob.vercel-storage.com/video.mp4" \
+  --caption-file "./aprovados/legenda.txt" \
+  --format reels \
+  --at "2026-12-01T18:00:00-03:00" \
+  --idempotency "aprovados/2026-12-01_video"
+```
+
+O script envia JSON com `mediaUrl`; o tipo da mídia é inferido pela extensão da
+URL (`.mp4`, `.mov`, `.jpg`, ...).
+
+## Deploy (Vercel + Firebase)
+
+- **Plano Vercel:** o cron de `vercel.json` roda a cada minuto (`* * * * *`).
+  Isso exige o plano **Pro**; no Hobby crons sub-diários são rejeitados no
+  deploy (limite de uma execução por dia). No Hobby, use um agendador externo
+  chamando `GET /api/cron/publish` com `Authorization: Bearer $CRON_SECRET` ou
+  aceite a limitação. O `maxDuration` de 300 s também depende do plano.
+- **Variáveis de ambiente:** configure todas as variáveis da tabela acima na
+  Vercel (Firebase web e Admin, `BOOTSTRAP_SECRET`, `BLOB_READ_WRITE_TOKEN`,
+  `AGENCY_API_TOKEN`, `CRON_SECRET`, Meta) e ajuste `META_REDIRECT_URI` para o
+  domínio de produção.
+- **Regras do Firestore:** publique as regras antes de usar o painel:
+  `firebase deploy --only firestore:rules`. A coleção `meta/*` (credenciais) não
+  tem regra de cliente e fica negada por padrão — só o Firebase Admin acessa.
+- **Fallback `.data/` é somente local:** sem Firebase Admin, posts da Agência e
+  credenciais Meta caem em arquivos em `.data/`. Na Vercel o sistema de arquivos
+  é somente leitura, então esse fallback **não funciona** em produção; configure
+  o Firebase Admin.
+- **Posts já enviados à Meta:** posts com `metaPublishId` nunca são publicados de
+  novo pelo cron, mesmo que o status volte a `scheduled`. Um post preso em
+  "Publicando" é recuperado manualmente no modal (mude o status para Erro ou
+  Agendado) — verifique antes no Instagram se ele já foi publicado.
+
 ## Executar a publicação agendada
 
 O endpoint publica os posts vencidos e deve ser chamado periodicamente pela

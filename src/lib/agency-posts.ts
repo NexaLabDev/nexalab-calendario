@@ -57,6 +57,10 @@ function optionalText(value: unknown) {
   return value.trim() || undefined;
 }
 
+/** ISO 8601 date-time that carries an explicit offset (`Z` or `±hh:mm`). */
+const ISO_WITH_OFFSET =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
+
 export function parseAgencyPostFields(
   input: Record<string, unknown>,
 ): AgencyPostFields {
@@ -76,11 +80,18 @@ export function parseAgencyPostFields(
   ) {
     throw new AgencyApiError(400, "scheduledAt deve ser uma data ISO válida");
   }
+  const scheduledAt = input.scheduledAt.trim();
+  if (!ISO_WITH_OFFSET.test(scheduledAt)) {
+    throw new AgencyApiError(
+      400,
+      "scheduledAt deve incluir o fuso horário (Z ou ±hh:mm), ex.: 2026-12-01T18:00:00-03:00",
+    );
+  }
 
   return {
     caption,
     format: input.format,
-    scheduledAt: new Date(input.scheduledAt).toISOString(),
+    scheduledAt: new Date(scheduledAt).toISOString(),
     title: optionalText(input.title),
     sourcePath: optionalText(input.sourcePath),
     mediaUrl: optionalText(input.mediaUrl),
@@ -239,9 +250,12 @@ export async function listFallbackAgencyPosts(): Promise<Post[]> {
 
 /** Server-side post store for the publisher (local fallback only). */
 export function isPostDue(
-  post: Pick<Post, "status" | "scheduledAt">,
+  post: Pick<Post, "status" | "scheduledAt" | "metaPublishId">,
   now: Date,
 ): boolean {
+  // A post Meta already accepted (metaPublishId) must never be published again,
+  // even if its status was reverted to `scheduled`.
+  if (post.metaPublishId) return false;
   const at = Date.parse(post.scheduledAt);
   return post.status === "scheduled" && !Number.isNaN(at) && at <= now.getTime();
 }

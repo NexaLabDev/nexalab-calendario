@@ -35,6 +35,37 @@ requer Node.js 20 ou superior, aceita `feed` ou `reels`, envia
 `multipart/form-data` e define o MIME a partir da extensão do arquivo (por
 exemplo, `.mp4` como `video/mp4` e `.jpg` como `image/jpeg`).
 
+### Fuso horário obrigatório
+
+`--at` / `scheduledAt` deve ser ISO 8601 **com fuso** (`Z` ou `±hh:mm`), por
+exemplo `2026-12-01T18:00:00-03:00` para 18:00 em Brasília. Datas sem fuso são
+rejeitadas (HTTP 400 na API; erro no script), pois o servidor interpretaria em
+UTC e publicaria 3 h antes.
+
+### Arquivos acima de 4 MB (Reels): use `--media-url`
+
+A Vercel recusa corpos de requisição acima de ~4,5 MB (HTTP 413), então o upload
+`multipart` (`--file`) só serve para arquivos pequenos. Para vídeos maiores:
+
+1. Envie o arquivo ao Vercel Blob (acesso `public`) e obtenha a URL HTTPS;
+2. Chame o script com `--media-url` no lugar de `--file`:
+
+```bash
+node scripts/agency-push-post.mjs \
+  --base https://SEU_PAINEL \
+  --token "$AGENCY_API_TOKEN" \
+  --media-url "https://XXXX.public.blob.vercel-storage.com/video.mp4" \
+  --caption-file "./aprovados/legenda.txt" \
+  --format reels \
+  --at "2026-12-01T18:00:00-03:00" \
+  --idempotency "aprovados/2026-12-01_video"
+```
+
+Equivale a `POST /api/agency/posts` com JSON
+`{ "caption", "format", "scheduledAt", "mediaUrl" }`. A URL deve ser HTTPS
+pública; o tipo (vídeo/imagem) é inferido pela extensão (`.mp4`, `.mov`,
+`.jpg`, ...). `--file` e `--media-url` são mutuamente exclusivos.
+
 Use uma chave `--idempotency` estável e única para o mesmo conteúdo e horário.
 Em uma repetição idêntica, a API devolve o mesmo `postId`; não gere uma chave
 nova em tentativas de reenvio.

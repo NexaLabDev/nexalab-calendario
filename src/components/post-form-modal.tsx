@@ -8,7 +8,6 @@ import {
   FORMAT_LABEL,
   STATUS_COLOR,
   STATUS_LABEL,
-  STATUS_ORDER,
 } from "@/lib/types";
 import { MediaUploader } from "@/components/media-uploader";
 import { Button, Field, Input, Modal, Segmented, Select, Textarea } from "@/components/ui";
@@ -25,6 +24,50 @@ type Props = {
   initial?: Partial<Post> | null;
   editId?: string | null;
 };
+
+type PostFormValues = {
+  title: string;
+  caption: string;
+  format: PostFormat;
+  status: PostStatus;
+  scheduledAt: string;
+  scheduledAtInput: string;
+  media: MediaAsset[];
+  assigneeId: string | undefined;
+};
+
+/** Fields that differ from the post as it was when the form was opened. */
+function buildPostPatch(
+  initial: Partial<Post> | null | undefined,
+  values: PostFormValues,
+): Partial<Post> {
+  const patch: Partial<Post> = {};
+  if (values.title !== (initial?.title ?? "")) patch.title = values.title;
+  if (values.caption !== (initial?.caption ?? "")) patch.caption = values.caption;
+  if (values.format !== (initial?.format ?? "feed")) patch.format = values.format;
+  if (values.status !== (initial?.status ?? "scheduled")) patch.status = values.status;
+  // Compare at the input's (minute) precision so untouched dates keep their exact value.
+  const initialInput = initial?.scheduledAt
+    ? toLocalInputValue(initial.scheduledAt)
+    : "";
+  if (values.scheduledAtInput !== initialInput) {
+    patch.scheduledAt = values.scheduledAt;
+  }
+  if (JSON.stringify(values.media) !== JSON.stringify(initial?.media ?? [])) {
+    patch.media = values.media;
+  }
+  if (values.assigneeId !== (initial?.assigneeId || undefined)) {
+    patch.assigneeId = values.assigneeId;
+  }
+  return patch;
+}
+
+/** Only the cron may set publishing/published; people can schedule or flag an error. */
+function manualStatuses(current: PostStatus): PostStatus[] {
+  if (current === "published") return ["published"];
+  if (current === "publishing") return ["publishing", "scheduled", "error"];
+  return ["scheduled", "error"];
+}
 
 /**
  * O formulário só existe enquanto o modal está aberto. Assim ele sempre começa
@@ -69,22 +112,36 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
     const cleanedTitle = polishTitle(title);
     setTitle(cleanedTitle);
     const iso = new Date(scheduledAt).toISOString();
-    const data = {
-      account: "nexalab" as const,
-      title: cleanedTitle,
-      caption,
-      format,
-      status,
-      scheduledAt: iso,
-      media,
-      assigneeId: assigneeId || undefined,
-      polishTitleOnSave: false as const,
-    };
     if (editId) {
-      updatePost(editId, data);
+      // Only send what the user changed: the post may have been updated on the
+      // server (e.g. published by the cron) since this form was opened.
+      const patch = buildPostPatch(initial, {
+        title: cleanedTitle,
+        caption,
+        format,
+        status,
+        scheduledAt: iso,
+        scheduledAtInput: scheduledAt,
+        media,
+        assigneeId: assigneeId || undefined,
+      });
+      if (Object.keys(patch).length > 0) {
+        updatePost(editId, { ...patch, polishTitleOnSave: false });
+      }
       toast("Post atualizado");
     } else {
-      addPost({ ...data, ideaId: initial?.ideaId });
+      addPost({
+        account: "nexalab",
+        title: cleanedTitle,
+        caption,
+        format,
+        status,
+        scheduledAt: iso,
+        media,
+        assigneeId: assigneeId || undefined,
+        polishTitleOnSave: false,
+        ideaId: initial?.ideaId,
+      });
       toast(initial?.ideaId ? "Ideia agendada no calendário" : "Post criado");
     }
     onClose();
@@ -258,7 +315,7 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
             label="Status"
             value={status}
             onChange={setStatus}
-            options={STATUS_ORDER.map((k) => ({
+            options={manualStatuses(initial?.status || "scheduled").map((k) => ({
               value: k,
               label: STATUS_LABEL[k],
               color: STATUS_COLOR[k],

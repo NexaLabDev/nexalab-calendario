@@ -119,12 +119,27 @@ async function uploadFile(
   };
 }
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  m4v: "video/x-m4v",
+  webm: "video/webm",
+};
+
 function remoteMedia(url: string): MediaAsset {
+  const name = url.split("/").pop()?.split(/[?#]/)[0] || "media";
+  const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const mime = MIME_BY_EXTENSION[extension] ?? "application/octet-stream";
   return {
     id: `media-${randomUUID()}`,
-    name: url.split("/").pop()?.split("?")[0] || "media",
-    mime: "application/octet-stream",
-    kind: "document",
+    name,
+    mime,
+    kind: mediaKind(mime),
     size: 0,
     createdAt: new Date().toISOString(),
     url,

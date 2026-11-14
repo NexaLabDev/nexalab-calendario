@@ -8,6 +8,7 @@ vi.mock("../src/lib/meta/tokens", () => ({
   getMetaCredentials: () => getMetaCredentials(),
 }));
 
+import { isPostDue } from "@/lib/agency-posts";
 import { publishDuePosts, type PublishDeps } from "@/lib/publish-due-posts";
 import {
   createImageContainer,
@@ -70,6 +71,24 @@ function makeDeps(posts: Post[]) {
 }
 
 describe("publishDuePosts", () => {
+  it("never republishes a post Meta already accepted (metaPublishId set)", async () => {
+    // Status reverted to `scheduled` by a stale edit, but Meta already has it.
+    const { deps, saved } = makeDeps([makePost({ metaPublishId: "ig-media-1" })]);
+    const claim = vi.fn(async (post: Post) => ({ ...post, status: "publishing" as const }));
+    const result = await publishDuePosts(NOW, { ...deps, claim });
+
+    expect(result).toEqual({ attempted: 0, published: [], errors: [] });
+    expect(claim).not.toHaveBeenCalled();
+    expect(deps.graph.createReelsContainer).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
+  });
+
+  it("isPostDue rejects posts with metaPublishId even when scheduled and past due", () => {
+    const base = { status: "scheduled" as const, scheduledAt: "2026-11-13T11:00:00.000Z" };
+    expect(isPostDue(base, NOW)).toBe(true);
+    expect(isPostDue({ ...base, metaPublishId: "x" }, NOW)).toBe(false);
+  });
+
   it("publishes a due reel and marks published", async () => {
     const { deps, saved } = makeDeps([makePost()]);
     const result = await publishDuePosts(NOW, deps);

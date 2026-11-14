@@ -92,6 +92,33 @@ describe("parseAgencyPostFields", () => {
     ).toThrow(/scheduledAt/);
   });
 
+  it("rejects scheduledAt without a timezone offset", () => {
+    for (const scheduledAt of [
+      "2026-12-01T18:00:00",
+      "2026-12-01T18:00",
+      "2026-12-01",
+      "2026-12-01T18:00:00-0300",
+    ]) {
+      expect(() =>
+        parseAgencyPostFields({ caption: "Oi", format: "feed", scheduledAt }),
+      ).toThrow(/fuso/);
+    }
+    expect(
+      parseAgencyPostFields({
+        caption: "Oi",
+        format: "feed",
+        scheduledAt: "2026-12-01T18:00:00.000+00:00",
+      }).scheduledAt,
+    ).toBe("2026-12-01T18:00:00.000Z");
+    expect(
+      parseAgencyPostFields({
+        caption: "Oi",
+        format: "feed",
+        scheduledAt: "2026-12-01T18:00Z",
+      }).scheduledAt,
+    ).toBe("2026-12-01T18:00:00.000Z");
+  });
+
   it("enforces the Instagram caption limit", () => {
     expect(() =>
       parseAgencyPostFields({
