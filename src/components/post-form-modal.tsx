@@ -3,14 +3,9 @@
 import { useId, useState } from "react";
 import { Download, Sparkles, Trash2 } from "lucide-react";
 import type { MediaAsset, Post, PostFormat, PostStatus } from "@/lib/types";
-import {
-  CAPTION_LIMIT,
-  FORMAT_LABEL,
-  STATUS_COLOR,
-  STATUS_LABEL,
-} from "@/lib/types";
+import { CAPTION_LIMIT, FORMAT_LABEL } from "@/lib/types";
 import { MediaUploader } from "@/components/media-uploader";
-import { Button, Field, Input, Modal, Segmented, Select, Textarea } from "@/components/ui";
+import { Button, Field, Input, Modal, Segmented, Textarea } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { downloadPostPackage } from "@/lib/download";
 import { ensureNotificationPermission } from "@/lib/notifications";
@@ -29,11 +24,9 @@ type PostFormValues = {
   title: string;
   caption: string;
   format: PostFormat;
-  status: PostStatus;
   scheduledAt: string;
   scheduledAtInput: string;
   media: MediaAsset[];
-  assigneeId: string | undefined;
 };
 
 /** Fields that differ from the post as it was when the form was opened. */
@@ -45,7 +38,6 @@ function buildPostPatch(
   if (values.title !== (initial?.title ?? "")) patch.title = values.title;
   if (values.caption !== (initial?.caption ?? "")) patch.caption = values.caption;
   if (values.format !== (initial?.format ?? "feed")) patch.format = values.format;
-  if (values.status !== (initial?.status ?? "scheduled")) patch.status = values.status;
   // Compare at the input's (minute) precision so untouched dates keep their exact value.
   const initialInput = initial?.scheduledAt
     ? toLocalInputValue(initial.scheduledAt)
@@ -56,17 +48,7 @@ function buildPostPatch(
   if (JSON.stringify(values.media) !== JSON.stringify(initial?.media ?? [])) {
     patch.media = values.media;
   }
-  if (values.assigneeId !== (initial?.assigneeId || undefined)) {
-    patch.assigneeId = values.assigneeId;
-  }
   return patch;
-}
-
-/** Only the cron may set publishing/published; people can schedule or flag an error. */
-function manualStatuses(current: PostStatus): PostStatus[] {
-  if (current === "published") return ["published"];
-  if (current === "publishing") return ["publishing", "scheduled", "error"];
-  return ["scheduled", "error"];
 }
 
 /**
@@ -83,18 +65,16 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
   const updatePost = useMarketingStore((s) => s.updatePost);
   const removePost = useMarketingStore((s) => s.removePost);
   const restorePost = useMarketingStore((s) => s.restorePost);
-  const employees = useMarketingStore((s) => s.employees);
 
   const formId = useId();
   const [title, setTitle] = useState(initial?.title || "");
   const [caption, setCaption] = useState(initial?.caption || "");
   const [format, setFormat] = useState<PostFormat>(initial?.format || "feed");
-  const [status, setStatus] = useState<PostStatus>(initial?.status || "scheduled");
+  const status: PostStatus = initial?.status || "scheduled";
   const [scheduledAt, setScheduledAt] = useState(
     toLocalInputValue(initial?.scheduledAt || nextFullHourISO()),
   );
   const [media, setMedia] = useState<MediaAsset[]>(initial?.media || []);
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId || "");
   const [submitted, setSubmitted] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
@@ -102,7 +82,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
   const dateError = submitted && !scheduledAt ? "Escolha data e hora." : null;
   const captionTooLong = caption.length > CAPTION_LIMIT;
   const canDownload = status === "published" && media.length > 0;
-  const activeEmployees = employees.filter((e) => e.active);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -119,11 +98,9 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
         title: cleanedTitle,
         caption,
         format,
-        status,
         scheduledAt: iso,
         scheduledAtInput: scheduledAt,
         media,
-        assigneeId: assigneeId || undefined,
       });
       if (Object.keys(patch).length > 0) {
         updatePost(editId, { ...patch, polishTitleOnSave: false });
@@ -135,10 +112,9 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
         title: cleanedTitle,
         caption,
         format,
-        status,
+        status: "scheduled",
         scheduledAt: iso,
         media,
-        assigneeId: assigneeId || undefined,
         polishTitleOnSave: false,
         ideaId: initial?.ideaId,
       });
@@ -270,18 +246,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
           />
         </Field>
 
-        <Field label="Responsável">
-          <Select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-            <option value="">Sem atribuição</option>
-            {activeEmployees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-                {e.role === "admin" ? " (admin)" : ""}
-              </option>
-            ))}
-          </Select>
-        </Field>
-
         <div className="space-y-1.5">
           <p className="text-[13px] font-medium text-foreground">Mídia (foto / vídeo)</p>
           <MediaUploader
@@ -289,11 +253,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
             onChange={setMedia}
             allowDownload={status === "published"}
           />
-          {status !== "published" ? (
-            <p className="text-xs text-muted">
-              O download do pacote libera quando o status for <strong>Publicado</strong>.
-            </p>
-          ) : null}
         </div>
 
         <div className="space-y-1.5">
@@ -305,20 +264,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
             options={(Object.keys(FORMAT_LABEL) as PostFormat[]).map((k) => ({
               value: k,
               label: FORMAT_LABEL[k],
-            }))}
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="text-[13px] font-medium text-foreground">Status</p>
-          <Segmented
-            label="Status"
-            value={status}
-            onChange={setStatus}
-            options={manualStatuses(initial?.status || "scheduled").map((k) => ({
-              value: k,
-              label: STATUS_LABEL[k],
-              color: STATUS_COLOR[k],
             }))}
           />
         </div>

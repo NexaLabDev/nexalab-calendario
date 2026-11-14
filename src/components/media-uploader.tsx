@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, FileText, Film, ImageIcon, Trash2, Upload } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  Film,
+  ImageIcon,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type { MediaAsset, MediaKind } from "@/lib/types";
 import {
   MAX_MEDIA_BYTES,
@@ -150,6 +159,15 @@ export function MediaUploader({ value, onChange, allowDownload }: Props) {
     onChange(value.filter((m) => m.id !== id));
   }
 
+  function moveAsset(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= value.length) return;
+    const next = value.slice();
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item!);
+    onChange(next);
+  }
+
   return (
     <div className="space-y-3">
       <div
@@ -173,7 +191,9 @@ export function MediaUploader({ value, onChange, allowDownload }: Props) {
         }}
         className={cn(
           "rounded-2xl border border-dashed px-4 py-5 text-center transition-colors",
-          dragging ? "border-brand bg-brand/[0.04]" : "border-line bg-[#fafaf9]",
+          dragging
+            ? "border-brand bg-brand/[0.08]"
+            : "border-line bg-background",
         )}
       >
         <input
@@ -186,7 +206,7 @@ export function MediaUploader({ value, onChange, allowDownload }: Props) {
             if (e.target.files) void ingestFiles(e.target.files);
           }}
         />
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-white text-brand ring-1 ring-line">
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-panel text-brand ring-1 ring-line">
           <Upload className="h-4 w-4" />
         </div>
         <p className="mt-3 text-sm font-medium text-foreground">
@@ -207,67 +227,100 @@ export function MediaUploader({ value, onChange, allowDownload }: Props) {
       </div>
 
       {value.length > 0 ? (
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {value.map((asset) => {
-            const preview = previewMap.get(asset.id);
-            return (
-              <li
-                key={asset.id}
-                className="flex items-center gap-3 rounded-xl border border-line bg-white p-2"
-              >
-                <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#f3f1ef]">
-                  {preview?.kind === "image" ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={preview.url} alt="" className="h-full w-full object-cover" />
-                  ) : preview?.kind === "video" ? (
-                    <video src={preview.url} className="h-full w-full object-cover" muted />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-soft">
-                      {asset.kind === "video" ? (
-                        <Film className="h-5 w-5" />
-                      ) : asset.kind === "document" ? (
-                        <FileText className="h-5 w-5" />
-                      ) : (
-                        <ImageIcon className="h-5 w-5" />
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{asset.name}</p>
-                  <p className="text-xs text-muted">
-                    {kindLabel(asset.kind)} · {formatBytes(asset.size)}
-                    {asset.url?.includes("blob.vercel-storage.com") ? " · nuvem" : ""}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {allowDownload ? (
+        <div className="space-y-2">
+          {value.length > 1 ? (
+            <p className="text-xs text-muted">
+              Ordem do carrossel: <strong className="text-foreground">1 = primeiro</strong>,
+              último = última foto. Use as setas para reordenar.
+            </p>
+          ) : null}
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {value.map((asset, index) => {
+              const preview = previewMap.get(asset.id);
+              return (
+                <li
+                  key={asset.id}
+                  className="flex items-center gap-3 rounded-xl border border-line bg-panel p-2"
+                >
+                  <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-background">
+                    <span className="absolute left-1 top-1 z-10 flex h-5 min-w-5 items-center justify-center rounded-md bg-foreground/90 px-1 text-[10px] font-bold text-background">
+                      {index + 1}
+                    </span>
+                    {preview?.kind === "image" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={preview.url} alt="" className="h-full w-full object-cover" />
+                    ) : preview?.kind === "video" ? (
+                      <video src={preview.url} className="h-full w-full object-cover" muted />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-soft">
+                        {asset.kind === "video" ? (
+                          <Film className="h-5 w-5" />
+                        ) : asset.kind === "document" ? (
+                          <FileText className="h-5 w-5" />
+                        ) : (
+                          <ImageIcon className="h-5 w-5" />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{asset.name}</p>
+                    <p className="text-xs text-muted">
+                      {kindLabel(asset.kind)} · {formatBytes(asset.size)}
+                      {asset.url?.includes("blob.vercel-storage.com") ? " · nuvem" : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {value.length > 1 ? (
+                      <>
+                        <button
+                          type="button"
+                          className="rounded-lg p-1.5 text-soft hover:bg-background hover:text-foreground disabled:opacity-30"
+                          title="Subir (antes no carrossel)"
+                          disabled={index === 0}
+                          onClick={() => moveAsset(index, -1)}
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-lg p-1.5 text-soft hover:bg-background hover:text-foreground disabled:opacity-30"
+                          title="Descer (depois no carrossel)"
+                          disabled={index === value.length - 1}
+                          onClick={() => moveAsset(index, 1)}
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                      </>
+                    ) : null}
+                    {allowDownload ? (
+                      <button
+                        type="button"
+                        className="rounded-lg p-1.5 text-soft hover:bg-background hover:text-foreground"
+                        title="Baixar"
+                        onClick={() =>
+                          downloadSingleMedia(asset, asset.name).catch(() =>
+                            toast("Não foi possível baixar"),
+                          )
+                        }
+                      >
+                        <Download className="h-4 w-4" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      className="rounded-lg p-1.5 text-soft hover:bg-black/[0.05] hover:text-foreground"
-                      title="Baixar"
-                      onClick={() =>
-                        downloadSingleMedia(asset, asset.name).catch(() =>
-                          toast("Não foi possível baixar"),
-                        )
-                      }
+                      className="rounded-lg p-1.5 text-soft hover:bg-background hover:text-[#b4111f]"
+                      title="Remover"
+                      onClick={() => void removeAsset(asset.id)}
                     >
-                      <Download className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="rounded-lg p-1.5 text-soft hover:bg-black/[0.05] hover:text-[#b4111f]"
-                    title="Remover"
-                    onClick={() => void removeAsset(asset.id)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ) : null}
     </div>
   );
