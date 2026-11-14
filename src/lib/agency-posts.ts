@@ -236,3 +236,25 @@ export async function listFallbackAgencyPosts(): Promise<Post[]> {
   if (getAdminDb()) return [];
   return serializeFallback(readFallbackPosts);
 }
+
+/** Server-side post store for the publisher (local fallback only). */
+export async function claimFallbackPost(id: string): Promise<boolean> {
+  return serializeFallback(async () => {
+    const posts = await readFallbackPosts();
+    const post = posts.find((item) => item.id === id);
+    if (!post || post.status !== "scheduled") return false;
+    post.status = "publishing";
+    await writeFallbackPosts(posts);
+    return true;
+  });
+}
+
+export async function saveFallbackPost(post: Post): Promise<void> {
+  return serializeFallback(async () => {
+    const posts = await readFallbackPosts();
+    const index = posts.findIndex((item) => item.id === post.id);
+    if (index >= 0) posts[index] = post;
+    else posts.unshift(post);
+    await writeFallbackPosts(posts);
+  });
+}
