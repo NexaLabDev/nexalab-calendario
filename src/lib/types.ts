@@ -61,6 +61,10 @@ export type Post = {
   metaPublishId?: string;
   publishError?: string;
   idempotencyKey?: string;
+  /** Caminho informado pela agência para rastrear o arquivo de origem. */
+  sourcePath?: string;
+  /** Hash interno usado para detectar reuso conflitante da chave idempotente. */
+  agencyPayloadHash?: string;
 };
 
 export type SessionUser = {
