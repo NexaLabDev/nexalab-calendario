@@ -1,0 +1,59 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function empDoc() {
+      return get(/databases/$(database)/documents/employees/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/employees/$(request.auth.uid))
+        && empDoc().role == 'admin'
+        && empDoc().active != false;
+    }
+
+    function isActiveMember() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/employees/$(request.auth.uid))
+        && empDoc().active != false;
+    }
+
+    match /employees/{id} {
+      allow read: if isActiveMember();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (signedIn()
+            && request.auth.uid == id
+            && isActiveMember()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['photoUrl', 'name']));
+    }
+
+    match /settings/{id} {
+      allow read: if isActiveMember();
+      allow write: if isAdmin();
+    }
+
+    match /ideas/{id} {
+      allow read, write: if isActiveMember();
+    }
+
+    match /diverseIdeas/{id} {
+      allow read, write: if isActiveMember();
+    }
+
+    match /posts/{id} {
+      allow read, write: if isActiveMember();
+    }
+
+    match /tasks/{id} {
+      allow read: if isActiveMember();
+      allow create, update, delete: if isAdmin()
+        || (isActiveMember() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+    }
+  }
+}

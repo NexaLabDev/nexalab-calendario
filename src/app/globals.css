@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Nexa Lab: interfaces escuras, verde-lima e superfícies discretas. */
+:root {
+  --background: #f6f7f4;
+  --foreground: #141811;
+  --panel: #ffffff;
+  --brand: #568400;
+  --brand-hover: #436700;
+  --teal: #40764a;
+  --ink-muted: #596258;
+  --ink-soft: #788273;
+  --line: #e3e8de;
+  --surface: #080a09;
+  --grid-line: #e9eee5;
+  --day-wash: rgba(139, 204, 40, 0.10);
+}
+
+.dark {
+  --background: #090b0a;
+  --foreground: #f3f6f0;
+  --panel: #151816;
+  --brand: #baff23;
+  --brand-hover: #d0ff70;
+  --teal: #8ddca9;
+  --ink-muted: #abb4a9;
+  --ink-soft: #7c897b;
+  --line: #2a302b;
+  --surface: #070908;
+  --grid-line: #242a25;
+  --day-wash: rgba(186, 255, 35, 0.065);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-panel: var(--panel);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-teal: var(--teal);
+  --color-muted: var(--ink-muted);
+  --color-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-surface: var(--surface);
+  --font-sans: var(--font-body), "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body), "Segoe UI", system-ui, sans-serif;
+}
+
+.font-display {
+  font-family: var(--font-body), "Segoe UI", system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+
+.sidebar-dock {
+  background: #090c09;
+  border-radius: 0;
+  border-right: 1px solid rgba(186, 255, 35, 0.09);
+  box-shadow: none;
+}
+.sidebar-dock::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 22%;
+  background: radial-gradient(ellipse at 8% 110%,rgba(155,245,20,.095),transparent 68%);
+  pointer-events: none;
+}
+
+.card-shadow { box-shadow: 0 5px 24px -9px rgba(10, 20, 10, .08); }
+.post-shadow { box-shadow: 0 6px 18px -8px rgba(8, 17, 8, .18); }
+.post-shadow-dark { box-shadow: 0 7px 18px -8px rgba(0, 0, 0, .35); }
+/* Nome de classe legado mantido para não alterar lógica dos cards do calendário. */
+.post-shadow-red { box-shadow: 0 6px 18px -7px rgba(140, 205, 16, .20); }
+.dark .card-shadow { box-shadow: 0 6px 24px -9px rgba(0, 0, 0, .40); }
+
+.calendar-grid {
+  background-size: calc(100% / 6) 56px;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+}
+
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 8px; }
+::selection { background: rgba(159, 223, 30, .25); }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #a2aea1; border-radius: 999px; border: 2px solid var(--background); }
+.dark ::-webkit-scrollbar-thumb { background: #364137; }
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes slide-in-left { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+.animate-fade-in { animation: fade-in 160ms ease-out; }
+.animate-pop-in { animation: pop-in 180ms cubic-bezier(.2,.8,.2,1); }
+.animate-slide-in-left { animation: slide-in-left 200ms cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
