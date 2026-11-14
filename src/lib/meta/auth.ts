@@ -16,6 +16,7 @@ export const META_STATE_COOKIE = "meta_oauth_state";
  */
 export async function authorizeMetaRequest(
   req: Request,
+  options: { requireAdmin?: boolean } = {},
 ): Promise<NextResponse | null> {
   if (!isFirebaseAdminConfigured()) {
     if (process.env.NODE_ENV === "production") {
@@ -33,7 +34,7 @@ export async function authorizeMetaRequest(
   }
   try {
     const member = await requireActiveMember(idToken);
-    if (!member) {
+    if (!member || (options.requireAdmin && member.role !== "admin")) {
       return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
     }
   } catch {

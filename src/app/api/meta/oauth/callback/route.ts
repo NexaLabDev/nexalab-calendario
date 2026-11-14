@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { META_STATE_COOKIE } from "@/lib/meta/auth";
 import {
+  MetaWrongAccountError,
   exchangeCodeForLongLivedToken,
   resolveInstagramAccount,
 } from "@/lib/meta/oauth";
@@ -49,10 +50,14 @@ export async function GET(req: Request) {
 
   try {
     const { accessToken, expiresIn } = await exchangeCodeForLongLivedToken(code);
-    const { igUserId, pageId } = await resolveInstagramAccount(accessToken);
+    // Throws MetaWrongAccountError before anything is saved, so a wrong
+    // account can never overwrite the stored nexalab.co credentials.
+    const { igUserId, pageId, username } =
+      await resolveInstagramAccount(accessToken);
     await saveMetaCredentials({
       userAccessToken: accessToken,
       igUserId,
+      ...(username ? { igUsername: username } : {}),
       pageId,
       ...(expiresIn
         ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() }
@@ -60,6 +65,7 @@ export async function GET(req: Request) {
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
+    if (error instanceof MetaWrongAccountError) return done(req, "wrong_account");
     console.error(
       "Meta OAuth callback failed:",
       error instanceof Error ? error.message : "unknown error",

@@ -6,7 +6,7 @@ import { buildMetaOAuthUrl } from "@/lib/meta/oauth";
 export const runtime = "nodejs";
 
 function begin(req: Request, asJson: boolean) {
-  return authorizeMetaRequest(req).then((denied) => {
+  return authorizeMetaRequest(req, { requireAdmin: true }).then((denied) => {
     if (denied) return denied;
 
     let url: string;

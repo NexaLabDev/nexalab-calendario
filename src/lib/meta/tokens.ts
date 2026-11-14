@@ -15,6 +15,7 @@ import { getAdminDb } from "@/lib/firebase/admin";
 export type MetaCredentials = {
   userAccessToken: string; // long-lived, server-only
   igUserId: string;
+  igUsername?: string;
   pageId?: string;
   expiresAt?: string;
   updatedAt: string;
@@ -30,6 +31,7 @@ export async function saveMetaCredentials(
     userAccessToken: creds.userAccessToken,
     igUserId: creds.igUserId,
     updatedAt: creds.updatedAt,
+    ...(creds.igUsername ? { igUsername: creds.igUsername } : {}),
     ...(creds.pageId ? { pageId: creds.pageId } : {}),
     ...(creds.expiresAt ? { expiresAt: creds.expiresAt } : {}),
   };

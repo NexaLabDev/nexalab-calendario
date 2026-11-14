@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MetaWrongAccountError,
   buildMetaOAuthUrl,
   exchangeCodeForLongLivedToken,
+  isAllowedInstagramAccount,
   resolveInstagramAccount,
 } from "@/lib/meta/oauth";
 
+const SECRET = "s3cr3t-app-value";
+
 const saved = {
+  igUserId: process.env.META_IG_USER_ID,
   id: process.env.META_APP_ID,
   secret: process.env.META_APP_SECRET,
   redirect: process.env.META_REDIRECT_URI,
@@ -14,7 +19,8 @@ const saved = {
 
 beforeEach(() => {
   process.env.META_APP_ID = "123";
-  process.env.META_APP_SECRET = "shh";
+  process.env.META_APP_SECRET = SECRET;
+  delete process.env.META_IG_USER_ID;
   process.env.META_REDIRECT_URI =
     "http://localhost:3000/api/meta/oauth/callback";
   process.env.META_GRAPH_API_VERSION = "v23.0";
@@ -27,6 +33,7 @@ afterEach(() => {
     META_APP_SECRET: saved.secret,
     META_REDIRECT_URI: saved.redirect,
     META_GRAPH_API_VERSION: saved.version,
+    META_IG_USER_ID: saved.igUserId,
   })) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -87,7 +94,7 @@ describe("exchangeCodeForLongLivedToken", () => {
     );
   });
 
-  it("does not leak the token or secret in the thrown error", async () => {
+  it("keeps Meta's error message but never leaks the secret", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -97,12 +104,68 @@ describe("exchangeCodeForLongLivedToken", () => {
         ),
       ),
     );
-    const error = await exchangeCodeForLongLivedToken("bad").catch(
+    const error = (await exchangeCodeForLongLivedToken("bad").catch(
       (e: Error) => e,
-    );
+    )) as Error;
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain("Invalid code");
-    expect((error as Error).message).not.toContain("shh");
+    expect(error.message).toContain("Invalid code");
+    expect(error.message).not.toContain(SECRET);
+  });
+
+  it("redacts the secret and code if Meta echoes them in its error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              message: `Bad client_secret=${SECRET} for code=the-auth-code`,
+            },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const error = (await exchangeCodeForLongLivedToken("the-auth-code").catch(
+      (e: Error) => e,
+    )) as Error;
+    expect(error.message).toContain("[redacted]");
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain("the-auth-code");
+  });
+
+  it("does not leak the request URL (secret) when fetch itself fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        throw new Error(`connect ECONNREFUSED ${String(input)}`);
+      }),
+    );
+    const error = (await exchangeCodeForLongLivedToken("c").catch(
+      (e: Error) => e,
+    )) as Error;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toMatch(/falha de rede/);
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain("client_secret");
+  });
+});
+
+describe("isAllowedInstagramAccount", () => {
+  it("accepts nexalab.co with optional @ and any case", () => {
+    expect(isAllowedInstagramAccount({ igUserId: "1", username: "nexalab.co" })).toBe(true);
+    expect(isAllowedInstagramAccount({ igUserId: "1", username: "@NEXALAB.co" })).toBe(true);
+  });
+
+  it("rejects other or missing usernames", () => {
+    expect(isAllowedInstagramAccount({ igUserId: "1", username: "nexalab" })).toBe(false);
+    expect(isAllowedInstagramAccount({ igUserId: "1" })).toBe(false);
+  });
+
+  it("uses only the id when META_IG_USER_ID is set", () => {
+    process.env.META_IG_USER_ID = "42";
+    expect(isAllowedInstagramAccount({ igUserId: "42" })).toBe(true);
+    expect(isAllowedInstagramAccount({ igUserId: "43", username: "nexalab.co" })).toBe(false);
   });
 });
 
@@ -114,7 +177,10 @@ describe("resolveInstagramAccount", () => {
         Response.json({
           data: [
             { id: "p1" },
-            { id: "p2", instagram_business_account: { id: "ig9" } },
+            {
+              id: "p2",
+              instagram_business_account: { id: "ig9", username: "nexalab.co" },
+            },
           ],
         }),
       ),
@@ -122,6 +188,97 @@ describe("resolveInstagramAccount", () => {
     await expect(resolveInstagramAccount("tok")).resolves.toEqual({
       pageId: "p2",
       igUserId: "ig9",
+      username: "nexalab.co",
+    });
+  });
+
+  it("picks the nexalab.co account among several pages (case-insensitive)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          data: [
+            {
+              id: "p1",
+              instagram_business_account: { id: "ig1", username: "other" },
+            },
+            {
+              id: "p2",
+              instagram_business_account: { id: "ig2", username: "@NexaLab.co" },
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
+      pageId: "p2",
+      igUserId: "ig2",
+      username: "nexalab.co",
+    });
+  });
+
+  it("looks the username up when me/accounts omits it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/me/accounts")) {
+          return Response.json({
+            data: [{ id: "p1", instagram_business_account: { id: "ig5" } }],
+          });
+        }
+        return Response.json({ username: "nexalab.co" });
+      }),
+    );
+    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
+      igUserId: "ig5",
+      username: "nexalab.co",
+    });
+  });
+
+  it("rejects an Instagram account that is not nexalab.co", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          data: [
+            {
+              id: "p1",
+              instagram_business_account: { id: "ig1", username: "someone_else" },
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
+      MetaWrongAccountError,
+    );
+  });
+
+  it("requires igUserId to match META_IG_USER_ID when set", async () => {
+    process.env.META_IG_USER_ID = "ig-pinned";
+    const respond = (id: string) =>
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          Response.json({
+            data: [
+              {
+                id: "p1",
+                // right username, wrong id: must still be rejected
+                instagram_business_account: { id, username: "nexalab.co" },
+              },
+            ],
+          }),
+        ),
+      );
+    respond("ig-other");
+    await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
+      MetaWrongAccountError,
+    );
+    respond("ig-pinned");
+    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
+      igUserId: "ig-pinned",
     });
   });
 
