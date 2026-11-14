@@ -16,10 +16,7 @@ export function isPostDone(post: Post) {
 }
 
 export function canDownloadPost(post: Post) {
-  return (
-    (post.status === "approved" || post.status === "published") &&
-    (post.media?.length || 0) > 0
-  );
+  return post.status === "published" && (post.media?.length || 0) > 0;
 }
 
 /** Linha de post com marcação de checklist (usada em Hoje). */
@@ -113,9 +110,9 @@ export function PostRow({
           ) : null}
           {assignee ? <Badge color={assignee.color}>{assignee.name}</Badge> : null}
         </div>
-        {post.status === "rejected" && post.rejectionReason ? (
+        {post.status === "error" && post.publishError ? (
           <p className="mt-1.5 line-clamp-2 text-sm text-[#b4111f]">
-            Reprovado: {post.rejectionReason}
+            Erro: {post.publishError}
           </p>
         ) : post.caption ? (
           <p className="mt-1.5 hidden truncate text-sm text-muted sm:block">{post.caption}</p>

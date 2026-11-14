@@ -87,9 +87,11 @@ function normalizeDiverse(item: DiverseIdea): DiverseIdea {
 function normalizePost(post: Post): Post {
   const rawStatus = post.status as string;
   const status = normalizePostStatus(rawStatus);
+  const rawFormat = post.format as string;
   return {
     ...post,
     account: normalizeAccountKey(post.account as string),
+    format: rawFormat === "reels" ? "reels" : "feed",
     status,
     media: Array.isArray(post.media) ? post.media : [],
     rejectionReason: post.rejectionReason || "",

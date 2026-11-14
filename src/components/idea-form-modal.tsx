@@ -29,7 +29,7 @@ function IdeaFormDialog({ onClose, initial }: Props) {
   const [link, setLink] = useState(initial?.link || "");
   const [note, setNote] = useState(initial?.note || "");
   const [tags, setTags] = useState(initial?.tags?.join(", ") || "");
-  const [target, setTarget] = useState<IdeaTarget>(initial?.target || "franquias");
+  const [target, setTarget] = useState<IdeaTarget>(initial?.target || "nexalab");
   const [submitted, setSubmitted] = useState(false);
 
   const titleError = submitted && !title.trim() ? "Dê um título à ideia." : null;

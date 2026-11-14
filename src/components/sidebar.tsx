@@ -4,18 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BarChart3,
   CalendarDays,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
-  House,
-  Image as ImageIcon,
   LogOut,
   Menu,
-  Layers,
-  Settings,
-  Users,
   X,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -25,16 +18,7 @@ import { cn } from "@/lib/utils";
 import { useMarketingStore } from "@/store/marketing-store";
 
 const principalLinks = [
-  { href: "/hoje", label: "Dashboard", icon: House },
-  { href: "/ideias", label: "Banco de ideias", icon: Layers },
-  { href: "/calendario", label: "Calendário de Postagem", icon: CalendarDays },
-  { href: "/ideias-diversas", label: "Posts & Vídeos", icon: ImageIcon },
-  { href: "/tarefas", label: "Tarefas", icon: CheckSquare },
-];
-
-const gestaoLinks = [
-  { href: "#analytics", label: "Analytics", icon: BarChart3, disabled: true },
-  { href: "#equipe", label: "Equipe", icon: Users, disabled: true },
+  { href: "/calendario", label: "Calendário", icon: CalendarDays },
 ];
 
 function useLogout() {
@@ -120,10 +104,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const logout = useLogout();
   const user = useMarketingStore((s) => s.user);
-  const current =
-    [...principalLinks, { href: "/config", label: "Configurações", icon: Settings }].find((l) =>
-      pathname.startsWith(l.href),
-    )?.label;
+  const current = principalLinks.find((l) => pathname.startsWith(l.href))?.label;
 
   useEffect(() => {
     try {
@@ -174,7 +155,7 @@ export function Sidebar() {
           )}
         >
           <Link
-            href="/hoje"
+            href="/calendario"
             className={cn("flex min-w-0 items-center", expanded ? "min-w-0 flex-1" : "justify-center")}
             aria-label="Nexa Lab — início"
           >
@@ -233,35 +214,7 @@ export function Sidebar() {
             ))}
           </div>
 
-          <div className={cn("flex flex-col gap-1", !expanded && "items-center")}>
-            {expanded ? (
-              <p className="mb-1 px-3 text-[10px] font-bold tracking-[0.14em] text-white/35 uppercase">
-                Gestão
-              </p>
-            ) : null}
-            {gestaoLinks.map(({ href, label, icon, disabled }) => (
-              <NavItem
-                key={label}
-                href={href}
-                label={label}
-                icon={icon}
-                expanded={expanded}
-                disabled={disabled}
-              />
-            ))}
-          </div>
-
           <div className={cn("mt-auto flex flex-col gap-3", !expanded && "items-center")}>
-            <div className="border-t border-white/10 pt-3">
-              <NavItem
-                href="/config"
-                label="Configurações"
-                icon={Settings}
-                expanded={expanded}
-                active={pathname.startsWith("/config")}
-              />
-            </div>
-
             {expanded ? (
               <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2.5">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#baff23] text-[11px] font-bold text-[#0a0e06]">
@@ -352,30 +305,7 @@ export function Sidebar() {
                   />
                 ))}
               </div>
-              <div className="flex flex-col gap-1">
-                <p className="mb-1 px-3 text-[10px] font-bold tracking-[0.14em] text-white/35 uppercase">
-                  Gestão
-                </p>
-                {gestaoLinks.map(({ href, label, icon, disabled }) => (
-                  <NavItem
-                    key={label}
-                    href={href}
-                    label={label}
-                    icon={icon}
-                    expanded
-                    disabled={disabled}
-                  />
-                ))}
-              </div>
               <div className="mt-auto flex flex-col gap-3 border-t border-white/10 pt-3">
-                <NavItem
-                  href="/config"
-                  label="Configurações"
-                  icon={Settings}
-                  expanded
-                  active={pathname.startsWith("/config")}
-                  onClick={() => setMobileOpen(false)}
-                />
                 <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2.5">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#baff23] text-[11px] font-bold text-[#0a0e06]">
                     {initials(displayName)}

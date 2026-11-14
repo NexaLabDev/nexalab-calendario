@@ -2,9 +2,8 @@
 
 import { useId, useState } from "react";
 import { Download, Sparkles, Trash2 } from "lucide-react";
-import type { AccountKey, MediaAsset, Post, PostFormat, PostStatus } from "@/lib/types";
+import type { MediaAsset, Post, PostFormat, PostStatus } from "@/lib/types";
 import {
-  ACCOUNTS,
   CAPTION_LIMIT,
   FORMAT_LABEL,
   STATUS_COLOR,
@@ -44,44 +43,34 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
   const employees = useMarketingStore((s) => s.employees);
 
   const formId = useId();
-  const [account, setAccount] = useState<AccountKey>(initial?.account || "franquias");
   const [title, setTitle] = useState(initial?.title || "");
   const [caption, setCaption] = useState(initial?.caption || "");
   const [format, setFormat] = useState<PostFormat>(initial?.format || "feed");
-  const [status, setStatus] = useState<PostStatus>(initial?.status || "draft");
+  const [status, setStatus] = useState<PostStatus>(initial?.status || "scheduled");
   const [scheduledAt, setScheduledAt] = useState(
     toLocalInputValue(initial?.scheduledAt || nextFullHourISO()),
   );
   const [media, setMedia] = useState<MediaAsset[]>(initial?.media || []);
   const [assigneeId, setAssigneeId] = useState(initial?.assigneeId || "");
-  const [rejectionReason, setRejectionReason] = useState(
-    initial?.rejectionReason || "",
-  );
   const [submitted, setSubmitted] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   const titleError = submitted && !title.trim() ? "Dê um título ao post." : null;
   const dateError = submitted && !scheduledAt ? "Escolha data e hora." : null;
-  const rejectError =
-    submitted && status === "rejected" && !rejectionReason.trim()
-      ? "Informe o motivo da reprovação."
-      : null;
   const captionTooLong = caption.length > CAPTION_LIMIT;
-  const canDownload =
-    (status === "approved" || status === "published") && media.length > 0;
+  const canDownload = status === "published" && media.length > 0;
   const activeEmployees = employees.filter((e) => e.active);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setSubmitted(true);
     if (!title.trim() || !scheduledAt || captionTooLong) return;
-    if (status === "rejected" && !rejectionReason.trim()) return;
     await ensureNotificationPermission();
     const cleanedTitle = polishTitle(title);
     setTitle(cleanedTitle);
     const iso = new Date(scheduledAt).toISOString();
     const data = {
-      account,
+      account: "nexalab" as const,
       title: cleanedTitle,
       caption,
       format,
@@ -89,18 +78,11 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
       scheduledAt: iso,
       media,
       assigneeId: assigneeId || undefined,
-      rejectionReason: status === "rejected" ? rejectionReason.trim() : "",
       polishTitleOnSave: false as const,
     };
     if (editId) {
       updatePost(editId, data);
-      toast(
-        status === "approved" && initial?.status !== "approved"
-          ? "Post aprovado — notificação enviada"
-          : status === "rejected"
-            ? "Post reprovado"
-            : "Post atualizado",
-      );
+      toast("Post atualizado");
     } else {
       addPost({ ...data, ideaId: initial?.ideaId });
       toast(initial?.ideaId ? "Ideia agendada no calendário" : "Post criado");
@@ -126,7 +108,7 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
     try {
       const post: Post = {
         id: editId,
-        account,
+        account: "nexalab",
         title: title.trim() || "post",
         caption,
         format,
@@ -153,7 +135,7 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
       open
       onClose={onClose}
       title={editId ? "Editar post" : "Novo post"}
-      description="Programe para Franquias ou App MG CNH — com foto/vídeo"
+      description="Programe o conteúdo da Nexa Lab — com foto/vídeo"
       footer={
         <>
           {editId ? (
@@ -182,47 +164,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
       }
     >
       <form id={formId} onSubmit={save} className="space-y-5" noValidate>
-        <fieldset>
-          <legend className="mb-1.5 text-[13px] font-medium text-foreground">Perfil</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {ACCOUNTS.map((a) => {
-              const active = account === a.key;
-              return (
-                <label
-                  key={a.key}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand",
-                    active ? "border-transparent" : "border-line hover:bg-[#fafafa]",
-                  )}
-                  style={
-                    active
-                      ? { boxShadow: `0 0 0 2px ${a.color}`, backgroundColor: `${a.color}0a` }
-                      : undefined
-                  }
-                >
-                  <input
-                    type="radio"
-                    name="account"
-                    value={a.key}
-                    checked={active}
-                    onChange={() => setAccount(a.key)}
-                    className="sr-only"
-                  />
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: a.color }}
-                    aria-hidden
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">{a.name}</span>
-                    <span className="block truncate text-xs text-soft">{a.handle}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-
         <Field
           label="Título"
           htmlFor={`${formId}-title`}
@@ -289,11 +230,11 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
           <MediaUploader
             value={media}
             onChange={setMedia}
-            allowDownload={status === "approved" || status === "published"}
+            allowDownload={status === "published"}
           />
-          {status !== "approved" && status !== "published" ? (
+          {status !== "published" ? (
             <p className="text-xs text-muted">
-              O download do pacote libera quando o status for <strong>Aprovado</strong>.
+              O download do pacote libera quando o status for <strong>Publicado</strong>.
             </p>
           ) : null}
         </div>
@@ -316,10 +257,7 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
           <Segmented
             label="Status"
             value={status}
-            onChange={(next) => {
-              setStatus(next);
-              if (next !== "rejected") setRejectionReason("");
-            }}
+            onChange={setStatus}
             options={STATUS_ORDER.map((k) => ({
               value: k,
               label: STATUS_LABEL[k],
@@ -327,24 +265,6 @@ function PostFormDialog({ onClose, initial, editId }: Props) {
             }))}
           />
         </div>
-
-        {status === "rejected" ? (
-          <Field
-            label="Por que foi reprovado?"
-            htmlFor={`${formId}-reject`}
-            error={rejectError}
-          >
-            <Textarea
-              id={`${formId}-reject`}
-              rows={3}
-              value={rejectionReason}
-              onChange={(e) => setRejectionReason(e.target.value)}
-              placeholder="Ex.: legenda fora do tom / arte precisa de logo maior"
-              aria-invalid={Boolean(rejectError)}
-              className="border-[#f3c4c8] focus:border-[#b4111f]/50 focus:ring-[#b4111f]/10"
-            />
-          </Field>
-        ) : null}
 
         <Field label="Data e hora" htmlFor={`${formId}-date`} error={dateError}>
           <Input

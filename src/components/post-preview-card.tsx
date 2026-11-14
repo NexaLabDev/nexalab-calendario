@@ -40,13 +40,13 @@ type Props = {
 };
 
 function statusChip(status: PostStatus) {
-  if (status === "approved" || status === "published") {
+  if (status === "published") {
     return {
       className: "bg-[#e8f8ee] text-[#15803d]",
       Icon: CheckCircle2,
     };
   }
-  if (status === "rejected") {
+  if (status === "error") {
     return {
       className: "bg-[#fff1f2] text-[#b4111f]",
       Icon: XCircle,
@@ -94,7 +94,7 @@ export function PostPreviewCard({ post, onClose, onEdit }: Props) {
   const canDownload = mediaCount > 0;
   const chip = statusChip(post.status);
   const ChipIcon = chip.Icon;
-  const footerOk = post.status === "approved" || post.status === "published";
+  const footerOk = post.status === "published";
 
   async function copyCaption() {
     if (!caption) {
@@ -217,10 +217,10 @@ export function PostPreviewCard({ post, onClose, onEdit }: Props) {
             </div>
           ) : null}
 
-          {post.status === "rejected" && post.rejectionReason ? (
+          {post.status === "error" && post.publishError ? (
             <div className="mt-4 rounded-2xl border border-[#fecdd3] bg-[#fff1f2] px-4 py-3 text-sm text-[#b4111f]">
-              <strong>Reprovado:</strong>{" "}
-              <span className="line-clamp-2">{post.rejectionReason}</span>
+              <strong>Erro ao publicar:</strong>{" "}
+              <span className="line-clamp-2">{post.publishError}</span>
             </div>
           ) : null}
 
@@ -317,14 +317,14 @@ export function PostPreviewCard({ post, onClose, onEdit }: Props) {
               "mt-4 flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-[12px]",
               footerOk
                 ? "bg-[#e8f8ee] text-[#166534]"
-                : post.status === "rejected"
+                : post.status === "error"
                   ? "bg-[#fff1f2] text-[#b4111f]"
                   : "bg-background text-muted",
             )}
           >
             {footerOk ? (
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : post.status === "rejected" ? (
+            ) : post.status === "error" ? (
               <XCircle className="h-4 w-4 shrink-0" />
             ) : (
               <span
@@ -343,7 +343,7 @@ export function PostPreviewCard({ post, onClose, onEdit }: Props) {
 
           {!canDownloadPost(post) && mediaCount > 0 ? (
             <p className="mt-2 text-center text-[11px] text-[#a1a1aa]">
-              Com status <strong>Aprovado</strong> o pacote fica oficialmente pronto.
+              Com status <strong>Publicado</strong> o pacote fica oficialmente pronto.
             </p>
           ) : null}
         </div>

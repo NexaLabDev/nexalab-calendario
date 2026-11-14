@@ -22,7 +22,6 @@ import {
   Bell,
   BuildingComplex,
   CalendarDays,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -35,9 +34,9 @@ import {
   MoreHorizontal,
   Plus,
   Send,
-  Triangle,
 } from "lucide-react";
 import { EmployeeAvatar } from "@/components/employee-avatar";
+import { MetaBanner } from "@/components/meta-banner";
 import { PostFormModal } from "@/components/post-form-modal";
 import { PostPreviewCard } from "@/components/post-preview-card";
 import {
@@ -46,7 +45,6 @@ import {
   STATUS_LABEL,
   STATUS_ORDER,
   getAccount,
-  type AccountKey,
   type Post,
   type PostFormat,
   type PostStatus,
@@ -60,7 +58,6 @@ type FormState =
   | { mode: "edit"; post: Post };
 
 type CalendarFilters = {
-  account: "all" | AccountKey;
   status: "all" | PostStatus;
   format: "all" | PostFormat;
 };
@@ -69,31 +66,24 @@ const HOUR_PX = 60;
 const CARD_H = 58;
 const HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const BORDER_FRANQUIAS = "#baff23";
-const BORDER_APP = "#76bd94";
 const DEFAULT_FILTERS: CalendarFilters = {
-  account: "all",
   status: "all",
   format: "all",
 };
 
 const FORMAT_FILTER_LABEL: Record<PostFormat, string> = {
-  stories: "Stories",
-  carrossel: "Carrossel",
   reels: "Reels",
-  feed: "Único",
+  feed: "Feed",
 };
 
 function matchesFilters(post: Post, filters: CalendarFilters) {
-  if (filters.account !== "all" && post.account !== filters.account) return false;
   if (filters.status !== "all" && post.status !== filters.status) return false;
   if (filters.format !== "all" && post.format !== filters.format) return false;
   return true;
 }
 
 function filtersActive(filters: CalendarFilters) {
-  return (
-    filters.account !== "all" || filters.status !== "all" || filters.format !== "all"
-  );
+  return filters.status !== "all" || filters.format !== "all";
 }
 
 function accountLabel(post: Post) {
@@ -119,41 +109,27 @@ function cardTheme(post: Post, daySelected: boolean) {
       borderLeft: undefined as string | undefined,
     };
   }
-  const isApp = post.account === "mg_cnh";
-  const borderLeft = isApp ? BORDER_APP : BORDER_FRANQUIAS;
   return {
     box: "bg-panel post-shadow z-10 border border-line",
     title: "text-foreground",
     dots: "text-muted",
-    accountChip: isApp
-      ? "bg-[#e6f4ef] text-[#39704b] dark:bg-[#76bd94]/15 dark:text-[#9be1ae]"
-      : "bg-[#f0f9dd] text-[#456f08] dark:bg-[#baff23]/10 dark:text-[#baff23]",
-    borderLeft,
+    accountChip: "bg-[#f0f9dd] text-[#456f08] dark:bg-[#baff23]/10 dark:text-[#baff23]",
+    borderLeft: BORDER_FRANQUIAS,
   };
 }
 
-function AccountGlyph({
-  account,
-}: {
-  account: AccountKey;
-  daySelected?: boolean;
-}) {
-  const isApp = account === "mg_cnh";
-  return isApp ? (
-    <Triangle className="h-2.5 w-2.5 fill-current" strokeWidth={2.4} />
-  ) : (
-    <BuildingComplex className="h-2.5 w-2.5" strokeWidth={2.2} />
-  );
+function AccountGlyph() {
+  return <BuildingComplex className="h-2.5 w-2.5" strokeWidth={2.2} />;
 }
 
 const STATUS_ICON_STYLE: Record<
   PostStatus,
   { bg: string; fg: string; Icon: typeof CircleCheck }
 > = {
-  draft: { bg: "#FFF7ED", fg: "#EA580C", Icon: Clock3 },
-  approved: { bg: "#DBEAFE", fg: "#2563EB", Icon: CircleCheck },
-  rejected: { bg: "#FEE2E2", fg: "#DC2626", Icon: CircleX },
+  scheduled: { bg: "#DBEAFE", fg: "#2563EB", Icon: Clock3 },
+  publishing: { bg: "#FFF7ED", fg: "#D97706", Icon: CircleDashed },
   published: { bg: "#DCFCE7", fg: "#16A34A", Icon: Send },
+  error: { bg: "#FEE2E2", fg: "#DC2626", Icon: CircleX },
 };
 
 function StatusGlyph({
@@ -197,6 +173,7 @@ function calendarToday() {
 export default function CalendarioPage() {
   const posts = useMarketingStore((s) => s.posts);
   const employees = useMarketingStore((s) => s.employees);
+  const updatePost = useMarketingStore((s) => s.updatePost);
 
   const [ready, setReady] = useState(false);
   const [cursor, setCursor] = useState(calendarToday);
@@ -214,8 +191,6 @@ export default function CalendarioPage() {
     setReady(true);
   }, []);
 
-  const defaultAccount: AccountKey =
-    filters.account === "mg_cnh" ? "mg_cnh" : "franquias";
   const hasActiveFilters = filtersActive(filters);
 
   const weekDays = useMemo(() => {
@@ -263,8 +238,8 @@ export default function CalendarioPage() {
   const selectedCol = weekDays.findIndex((d) => isSameDay(d, selectedDay));
 
   const postsInWeek = weekPosts.length;
-  const approvedWeek = weekPosts.filter((p) => p.status === "approved").length;
-  const rejectedWeek = weekPosts.filter((p) => p.status === "rejected").length;
+  const scheduledWeek = weekPosts.filter((p) => p.status === "scheduled").length;
+  const errorWeek = weekPosts.filter((p) => p.status === "error").length;
   const publishedWeek = weekPosts.filter((p) => p.status === "published").length;
 
   const weekEndLabel = format(weekDays[weekDays.length - 1], "dd 'de' MMMM 'de' yyyy", {
@@ -283,7 +258,7 @@ export default function CalendarioPage() {
       mode: "new",
       initial: {
         scheduledAt: setHours(startOfDay(d), hour).toISOString(),
-        account: defaultAccount,
+        account: "nexalab",
         format: filters.format === "all" ? "feed" : filters.format,
       },
     });
@@ -316,6 +291,7 @@ export default function CalendarioPage() {
 
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-col gap-4 sm:gap-5">
+      <MetaBanner />
       {/* Teto: título + KPIs */}
       <section className="relative overflow-hidden rounded-3xl border border-line bg-panel px-4 py-4 sm:px-6 sm:py-5">
         <div
@@ -337,7 +313,7 @@ export default function CalendarioPage() {
                 Calendário de Postagem
               </h1>
               <p className="mt-0.5 text-[11px] font-medium text-muted sm:text-xs xl:text-[13.5px]">
-                Planeje, acompanhe e organize os conteúdos das franquias e do App MG CNH.
+                Planeje, acompanhe e organize os conteúdos da Nexa Lab.
               </p>
             </div>
           </div>
@@ -360,16 +336,16 @@ export default function CalendarioPage() {
             tone="posts"
           />
           <Kpi
-            value={approvedWeek}
-            label="Aprovados"
-            icon={<CheckCircle2 className="h-5 w-5 sm:h-[22px] sm:w-[22px]" />}
-            tone="approved"
+            value={scheduledWeek}
+            label="Agendados"
+            icon={<Clock3 className="h-5 w-5 sm:h-[22px] sm:w-[22px]" />}
+            tone="scheduled"
           />
           <Kpi
-            value={rejectedWeek}
-            label="Reprovados"
+            value={errorWeek}
+            label="Erros"
             icon={<CircleX className="h-5 w-5 sm:h-[22px] sm:w-[22px]" />}
-            tone="rejected"
+            tone="error"
           />
           <Kpi
             value={publishedWeek}
@@ -502,25 +478,6 @@ export default function CalendarioPage() {
                     </button>
                   </div>
 
-                  <FilterGroup label="Instagram">
-                    {(
-                      [
-                        { value: "all", label: "Todos" },
-                        { value: "franquias", label: "Franquias" },
-                        { value: "mg_cnh", label: "App MG CNH" },
-                      ] as const
-                    ).map((opt) => (
-                      <FilterChip
-                        key={opt.value}
-                        active={filters.account === opt.value}
-                        label={opt.label}
-                        onClick={() =>
-                          setFilters((f) => ({ ...f, account: opt.value }))
-                        }
-                      />
-                    ))}
-                  </FilterGroup>
-
                   <FilterGroup label="Status">
                     <FilterChip
                       active={filters.status === "all"}
@@ -543,7 +500,7 @@ export default function CalendarioPage() {
                       label="Todos"
                       onClick={() => setFilters((f) => ({ ...f, format: "all" }))}
                     />
-                    {(["stories", "carrossel", "reels", "feed"] as PostFormat[]).map(
+                    {(["feed", "reels"] as PostFormat[]).map(
                       (fmt) => (
                         <FilterChip
                           key={fmt}
@@ -694,7 +651,7 @@ export default function CalendarioPage() {
                           )}
                           title={accountLabel(post)}
                         >
-                          <AccountGlyph account={post.account} />
+                          <AccountGlyph />
                         </span>
                         <StatusGlyph status={post.status} daySelected={daySelected} />
                         <MoreHorizontal
@@ -763,13 +720,16 @@ export default function CalendarioPage() {
             ) : (
               selectedPosts.map((post) => {
                 const assignee = employees.find((e) => e.id === post.assigneeId);
-                const isApp = post.account === "mg_cnh";
                 const statusColor = STATUS_COLOR[post.status];
                 return (
-                  <button
+                  <article
                     key={post.id}
-                    type="button"
                     onClick={() => openPreview(post)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") openPreview(post);
+                    }}
+                    role="button"
+                    tabIndex={0}
                     className="rounded-2xl border border-line bg-panel p-4 text-left transition hover:border-soft hover:bg-background/80"
                   >
                     <div className="flex items-center gap-2">
@@ -779,13 +739,11 @@ export default function CalendarioPage() {
                       <span
                         className={cn(
                           "flex h-5 w-5 items-center justify-center rounded-full",
-                          isApp
-                            ? "bg-[#e6f4ef] text-[#39704b] dark:bg-[#76bd94]/15 dark:text-[#9be1ae]"
-                            : "bg-[#f0f9dd] text-[#456f08] dark:bg-[#baff23]/10 dark:text-[#baff23]",
+                          "bg-[#f0f9dd] text-[#456f08] dark:bg-[#baff23]/10 dark:text-[#baff23]",
                         )}
                         title={accountLabel(post)}
                       >
-                        <AccountGlyph account={post.account} />
+                        <AccountGlyph />
                       </span>
                       <span
                         className="ml-auto rounded-md px-2 py-0.5 text-[11px] font-extrabold tracking-wide uppercase"
@@ -798,6 +756,23 @@ export default function CalendarioPage() {
                       </span>
                     </div>
                     <h3 className="mt-2.5 text-[13px] font-extrabold text-foreground">{post.title}</h3>
+                    {post.status === "error" ? (
+                      <div className="mt-3 rounded-xl border border-red-500/25 bg-red-500/10 p-3">
+                        <p className="text-xs text-red-700 dark:text-red-300">
+                          {post.publishError || "Falha ao publicar o post."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            updatePost(post.id, { status: "scheduled" });
+                          }}
+                          className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-red-700"
+                        >
+                          Tentar de novo
+                        </button>
+                      </div>
+                    ) : null}
                     <div className="mt-3 flex items-center gap-2 border-t border-line pt-2.5 text-[11px]">
                       <span className="font-medium text-muted">Responsável:</span>
                       {assignee ? (
@@ -816,7 +791,7 @@ export default function CalendarioPage() {
                         <span className="text-muted">Sem responsável</span>
                       )}
                     </div>
-                  </button>
+                  </article>
                 );
               })
             )}
@@ -855,9 +830,9 @@ function Kpi({
   value: number;
   label: string;
   icon: React.ReactNode;
-  tone: "posts" | "approved" | "rejected" | "published";
+  tone: "posts" | "scheduled" | "error" | "published";
 }) {
-  if (tone === "approved") {
+  if (tone === "scheduled") {
     return (
       <div className="relative flex min-w-0 items-center gap-2.5 overflow-hidden rounded-2xl bg-[#10A342] p-3 shadow-[0_10px_24px_-8px_rgba(16,163,66,0.4)] sm:gap-3.5 sm:p-3.5 sm:px-5">
         <div
@@ -874,7 +849,7 @@ function Kpi({
       </div>
     );
   }
-  if (tone === "rejected") {
+  if (tone === "error") {
     return (
       <div className="flex min-w-0 items-center gap-2.5 rounded-2xl border border-[#baff23]/35 bg-[#f0f9dd] p-3 dark:border-[#baff23]/45 dark:bg-[#25350e] sm:gap-3.5 sm:p-3.5 sm:px-5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#dff6ac] text-[#365800] dark:bg-[#baff23]/15 dark:text-[#baff23] sm:h-11 sm:w-11">
