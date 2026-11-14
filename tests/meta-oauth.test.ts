@@ -15,11 +15,13 @@ const saved = {
   secret: process.env.META_APP_SECRET,
   redirect: process.env.META_REDIRECT_URI,
   version: process.env.META_GRAPH_API_VERSION,
+  configId: process.env.META_CONFIG_ID,
 };
 
 beforeEach(() => {
   process.env.META_APP_ID = "123";
   process.env.META_APP_SECRET = SECRET;
+  process.env.META_CONFIG_ID = "cfg-9";
   delete process.env.META_IG_USER_ID;
   process.env.META_REDIRECT_URI =
     "http://localhost:3000/api/meta/oauth/callback";
@@ -34,6 +36,7 @@ afterEach(() => {
     META_REDIRECT_URI: saved.redirect,
     META_GRAPH_API_VERSION: saved.version,
     META_IG_USER_ID: saved.igUserId,
+    META_CONFIG_ID: saved.configId,
   })) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -41,25 +44,23 @@ afterEach(() => {
 });
 
 describe("buildMetaOAuthUrl", () => {
-  it("includes app id, redirect, and Instagram Login scopes", () => {
+  it("uses Facebook dialog with config_id (Unified Login)", () => {
     const url = buildMetaOAuthUrl("abc");
+    expect(url).toContain("facebook.com/v23.0/dialog/oauth");
     expect(url).toContain("client_id=123");
-    expect(url).toContain("instagram_business_content_publish");
+    expect(url).toContain("config_id=cfg-9");
+    expect(url).toContain("override_default_response_type=true");
     expect(url).toContain("state=abc");
     expect(url).toContain(
       "redirect_uri=" +
         encodeURIComponent("http://localhost:3000/api/meta/oauth/callback"),
     );
-    expect(url).toContain("instagram.com/oauth/authorize");
+    expect(url).not.toContain("scope=");
   });
 
-  it("requests Instagram business scopes", () => {
-    const parsed = new URL(buildMetaOAuthUrl("s"));
-    expect(parsed.searchParams.get("scope")?.split(",")).toEqual([
-      "instagram_business_basic",
-      "instagram_business_content_publish",
-    ]);
-    expect(parsed.searchParams.get("response_type")).toBe("code");
+  it("throws when the config id is missing", () => {
+    delete process.env.META_CONFIG_ID;
+    expect(() => buildMetaOAuthUrl("abc")).toThrow(/META_CONFIG_ID/);
   });
 
   it("throws when the app is not configured", () => {
@@ -69,34 +70,38 @@ describe("buildMetaOAuthUrl", () => {
 });
 
 describe("exchangeCodeForLongLivedToken", () => {
-  it("exchanges the code, then upgrades to a long-lived Instagram token", async () => {
-    const calls: { url: string; method?: string }[] = [];
+  it("exchanges the code; upgrades when Meta returns expires_in", async () => {
+    const calls: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
+      vi.fn(async (input: string | URL) => {
         const url = String(input);
-        calls.push({ url, method: init?.method });
-        if (url.includes("ig_exchange_token")) {
+        calls.push(url);
+        if (new URL(url).searchParams.get("grant_type") === "fb_exchange_token") {
           return Response.json({ access_token: "long", expires_in: 5184000 });
         }
-        return Response.json({
-          access_token: "short",
-          user_id: 99,
-          expires_in: 3600,
-        });
+        return Response.json({ access_token: "short", expires_in: 3600 });
       }),
     );
 
     const result = await exchangeCodeForLongLivedToken("the-code");
-    expect(result).toEqual({
-      accessToken: "long",
-      expiresIn: 5184000,
-      userId: "99",
-    });
+    expect(result).toEqual({ accessToken: "long", expiresIn: 5184000 });
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.url).toContain("api.instagram.com/oauth/access_token");
-    expect(calls[0]!.method).toBe("POST");
-    expect(calls[1]!.url).toContain("ig_exchange_token");
+    expect(calls[0]).toContain("graph.facebook.com/v23.0/oauth/access_token");
+    expect(new URL(calls[0]!).searchParams.get("code")).toBe("the-code");
+    expect(new URL(calls[1]!).searchParams.get("fb_exchange_token")).toBe(
+      "short",
+    );
+  });
+
+  it("keeps a non-expiring system-user token as-is", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ access_token: "suat" })),
+    );
+    await expect(exchangeCodeForLongLivedToken("c")).resolves.toEqual({
+      accessToken: "suat",
+    });
   });
 
   it("keeps Meta's error message but never leaks the secret", async () => {
@@ -153,11 +158,16 @@ describe("isAllowedInstagramAccount", () => {
 });
 
 describe("resolveInstagramAccount", () => {
-  it("reads the Instagram profile from graph.instagram.com/me", async () => {
+  it("picks nexalab.co from assigned Instagram accounts", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        Response.json({ user_id: "ig9", username: "nexalab.co" }),
+        Response.json({
+          data: [
+            { id: "ig1", username: "other" },
+            { id: "ig9", username: "nexalab.co" },
+          ],
+        }),
       ),
     );
     await expect(resolveInstagramAccount("tok")).resolves.toEqual({
@@ -166,11 +176,11 @@ describe("resolveInstagramAccount", () => {
     });
   });
 
-  it("rejects an Instagram account that is not nexalab.co", async () => {
+  it("rejects when no assigned account is nexalab.co", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        Response.json({ user_id: "ig1", username: "someone_else" }),
+        Response.json({ data: [{ id: "ig1", username: "someone_else" }] }),
       ),
     );
     await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
@@ -178,33 +188,29 @@ describe("resolveInstagramAccount", () => {
     );
   });
 
-  it("requires igUserId to match META_IG_USER_ID when set", async () => {
+  it("falls back to META_IG_USER_ID when the assigned list is empty", async () => {
     process.env.META_IG_USER_ID = "ig-pinned";
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        Response.json({ user_id: "ig-other", username: "nexalab.co" }),
-      ),
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("assigned_instagram_accounts")) {
+          return Response.json({ data: [] });
+        }
+        return Response.json({ id: "ig-pinned", username: "nexalab.co" });
+      }),
     );
-    await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
-      MetaWrongAccountError,
-    );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json({ user_id: "ig-pinned", username: "nexalab.co" }),
-      ),
-    );
-    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
+    await expect(resolveInstagramAccount("tok")).resolves.toEqual({
       igUserId: "ig-pinned",
+      username: "nexalab.co",
     });
   });
 
-  it("throws when the profile has no user id", async () => {
+  it("throws when no accounts and no pinned id", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => Response.json({ username: "nexalab.co" })),
+      vi.fn(async () => Response.json({ data: [] })),
     );
-    await expect(resolveInstagramAccount("tok")).rejects.toThrow(/user_id/);
+    await expect(resolveInstagramAccount("tok")).rejects.toThrow(/atribuída/);
   });
 });

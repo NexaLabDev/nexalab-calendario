@@ -31,6 +31,7 @@ beforeEach(() => {
     ...savedEnv,
     META_APP_ID: "123",
     META_APP_SECRET: "secret",
+    META_CONFIG_ID: "cfg-9",
     META_REDIRECT_URI: "http://localhost:3000/api/meta/oauth/callback",
   };
 });

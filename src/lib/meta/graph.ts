@@ -8,8 +8,8 @@ const DEFAULT_VERSION = "v23.0";
 const MAX_MESSAGE = 200;
 
 function graphBase() {
-  // Instagram Login tokens use graph.instagram.com (not graph.facebook.com).
-  return `https://graph.instagram.com/${
+  // Unified Login (system-user) tokens use graph.facebook.com.
+  return `https://graph.facebook.com/${
     process.env.META_GRAPH_API_VERSION || DEFAULT_VERSION
   }`;
 }
