@@ -84,6 +84,7 @@ describe("publishDuePosts", () => {
     expect(deps.graph.waitUntilContainerFinished).toHaveBeenCalledWith(
       "reel-container",
       "TOKEN-SECRET",
+      { timeoutMs: 120_000 },
     );
     expect(deps.graph.publishContainer).toHaveBeenCalledWith(
       "ig-1",
@@ -187,11 +188,136 @@ describe("publishDuePosts", () => {
 
   it("skips a post another worker already claimed", async () => {
     const { deps, saved } = makeDeps([makePost()]);
-    const claim = vi.fn(async () => false);
+    const claim = vi.fn(async () => null);
     const result = await publishDuePosts(NOW, { ...deps, claim });
     expect(result.attempted).toBe(0);
     expect(deps.graph.createReelsContainer).not.toHaveBeenCalled();
     expect(saved).toHaveLength(0);
+  });
+
+  it("claim rejects a post rescheduled to the future after listing", async () => {
+    const listed = makePost();
+    const { deps, saved } = makeDeps([listed]);
+    // Fresh stored doc was rescheduled; claim re-validates and refuses it.
+    const stored = { ...listed, scheduledAt: "2026-11-13T18:00:00.000Z" };
+    const claim = vi.fn(async (_post: Post, now: Date) =>
+      Date.parse(stored.scheduledAt) <= now.getTime()
+        ? { ...stored, status: "publishing" as const }
+        : null,
+    );
+    const result = await publishDuePosts(NOW, { ...deps, claim });
+    expect(claim).toHaveBeenCalledWith(listed, NOW);
+    expect(result).toEqual({ attempted: 0, published: [], errors: [] });
+    expect(deps.graph.createReelsContainer).not.toHaveBeenCalled();
+    expect(saved).toHaveLength(0);
+  });
+
+  it("publishes the fresh claimed post, not the stale listed snapshot", async () => {
+    const { deps, saved } = makeDeps([makePost({ caption: "velha" })]);
+    const claim = vi.fn(async (post: Post) => ({
+      ...post,
+      caption: "nova",
+      status: "publishing" as const,
+    }));
+    await publishDuePosts(NOW, { ...deps, claim });
+    expect(deps.graph.createReelsContainer).toHaveBeenCalledWith(
+      "ig-1",
+      "TOKEN-SECRET",
+      "https://cdn.example.com/v.mp4",
+      "nova",
+    );
+    expect(saved.at(-1)!.caption).toBe("nova");
+  });
+
+  it("stops claiming new posts when the time budget is exhausted", async () => {
+    let t = 0;
+    const { deps } = makeDeps([
+      makePost({ id: "a" }),
+      makePost({ id: "b" }),
+      makePost({ id: "c" }),
+    ]);
+    // Each reel "takes" 60s of the 240s budget; reel needs 135s remaining.
+    deps.graph.publishContainer.mockImplementation(async () => {
+      t += 60_000;
+      return "pub";
+    });
+    const claim = vi.fn(async (post: Post) => ({
+      ...post,
+      status: "publishing" as const,
+    }));
+    const result = await publishDuePosts(
+      NOW,
+      { ...deps, claim, clock: () => t },
+      { budgetMs: 240_000 },
+    );
+    // a: 240 left → ok (→180); b: 180 left → ok (→120); c: 120 < 135 → stop.
+    expect(result.published).toEqual(["a", "b"]);
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(claim).not.toHaveBeenCalledWith(
+      expect.objectContaining({ id: "c" }),
+      expect.anything(),
+    );
+  });
+
+  it("caps the reel poll timeout to the remaining budget", async () => {
+    let t = 0;
+    const { deps } = makeDeps([makePost()]);
+    const result = await publishDuePosts(
+      NOW,
+      { ...deps, clock: () => t },
+      { budgetMs: 140_000 },
+    );
+    expect(result.published).toEqual(["p1"]);
+    // 140s budget - 15s margin = 125s → capped at the 120s default.
+    expect(deps.graph.waitUntilContainerFinished).toHaveBeenLastCalledWith(
+      "reel-container",
+      "TOKEN-SECRET",
+      { timeoutMs: 120_000 },
+    );
+    deps.graph.createReelsContainer.mockImplementation(async () => {
+      t += 20_000;
+      return "reel-container";
+    });
+    await publishDuePosts(
+      NOW,
+      { ...deps, clock: () => t },
+      { budgetMs: 140_000 + t },
+    );
+    // Container creation burned 20s: 140 - 20 - 15 = 105s.
+    expect(deps.graph.waitUntilContainerFinished).toHaveBeenLastCalledWith(
+      "reel-container",
+      "TOKEN-SECRET",
+      { timeoutMs: 105_000 },
+    );
+  });
+
+  it("a claim failure on one post does not abort the run", async () => {
+    const { deps } = makeDeps([makePost({ id: "a" }), makePost({ id: "b" })]);
+    const claim = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("firestore down"))
+      .mockImplementation(async (post: Post) => ({
+        ...post,
+        status: "publishing" as const,
+      }));
+    const result = await publishDuePosts(NOW, { ...deps, claim });
+    expect(result.published).toEqual(["b"]);
+    expect(result.errors).toEqual([
+      { postId: "a", message: expect.stringContaining("firestore down") },
+    ]);
+  });
+
+  it("never marks error after a successful Meta publish when the save fails", async () => {
+    const { deps, saved } = makeDeps([makePost()]);
+    deps.save.mockImplementation(async (p: Post) => {
+      if (p.status === "published") throw new Error("save failed");
+      saved.push(structuredClone(p));
+    });
+    const result = await publishDuePosts(NOW, deps);
+    expect(deps.save.mock.calls.filter(([p]) => p.status === "published")).toHaveLength(2);
+    expect(saved.some((p) => p.status === "error")).toBe(false);
+    expect(result.published).toEqual(["p1"]);
+    expect(result.errors[0].message).toContain("Publicado no Instagram");
   });
 
   it("aborts with a clear error when credentials are missing", async () => {

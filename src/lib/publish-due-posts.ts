@@ -1,5 +1,7 @@
-﻿import {
+﻿import { FieldValue } from "firebase-admin/firestore";
+import {
   claimFallbackPost,
+  isPostDue,
   listFallbackAgencyPosts,
   saveFallbackPost,
 } from "@/lib/agency-posts";
@@ -16,6 +18,7 @@ export type PublishDueResult = {
 
 export type PublishDeps = {
   listDue: () => Promise<Post[]>;
+  /** Persists the publish outcome (status + publish-result fields only). */
   save: (post: Post) => Promise<void>;
   graph: {
     createImageContainer: typeof graphClient.createImageContainer;
@@ -25,11 +28,27 @@ export type PublishDeps = {
   };
   getCreds: () => Promise<MetaCredentials | null>;
   /**
-   * Atomically moves scheduled → publishing. Returns false when another worker
-   * already took the post. When omitted, `save` persists the publishing state.
+   * Atomically moves scheduled → publishing after re-reading the fresh post and
+   * re-checking it is still scheduled and due at `now`. Returns the fresh claimed
+   * post (publish from this, not the listDue snapshot), or null when another
+   * worker took it or it was edited/rescheduled. When omitted, `save` persists
+   * the publishing state.
    */
-  claim?: (post: Post) => Promise<boolean>;
+  claim?: (post: Post, now: Date) => Promise<Post | null>;
+  /** Monotonic-ish clock in ms (injectable for tests). Defaults to Date.now. */
+  clock?: () => number;
 };
+
+export type PublishOptions = {
+  /** Total time budget for the run (default 240s for a 300s maxDuration). */
+  budgetMs?: number;
+};
+
+export const DEFAULT_BUDGET_MS = 240_000;
+/** Matches waitUntilContainerFinished's default poll timeout. */
+export const REEL_POLL_TIMEOUT_MS = 120_000;
+/** Time reserved for media_publish + persisting the final status. */
+export const PUBLISH_MARGIN_MS = 15_000;
 
 const MAX_ERROR_LENGTH = 300;
 
@@ -66,24 +85,13 @@ function pickMediaUrl(post: Post): string {
   return asset.url;
 }
 
-function isDue(post: Post, now: Date) {
-  const at = Date.parse(post.scheduledAt);
-  return post.status === "scheduled" && !Number.isNaN(at) && at <= now.getTime();
-}
-
-function stripUndefined<T extends object>(value: T): T {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, v]) => v !== undefined),
-  ) as T;
-}
-
 function defaultDeps(): PublishDeps {
   const db = getAdminDb();
   if (!db) {
     return {
       listDue: listFallbackAgencyPosts,
       save: saveFallbackPost,
-      claim: (post) => claimFallbackPost(post.id),
+      claim: (post, now) => claimFallbackPost(post.id, now),
       graph: graphClient,
       getCreds: getMetaCredentials,
     };
@@ -100,18 +108,26 @@ function defaultDeps(): PublishDeps {
       return snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }) as Post);
     },
     save: async (post) => {
-      const { id, ...data } = post;
-      await db.collection("posts").doc(id).set(stripUndefined(data));
+      // Partial update: never overwrite concurrent edits to caption/media/etc.
+      await db
+        .collection("posts")
+        .doc(post.id)
+        .update({
+          status: post.status,
+          publishError: post.publishError ?? FieldValue.delete(),
+          metaMediaId: post.metaMediaId ?? FieldValue.delete(),
+          metaPublishId: post.metaPublishId ?? FieldValue.delete(),
+        });
     },
-    claim: (post) =>
+    claim: (post, now) =>
       db.runTransaction(async (transaction) => {
         const reference = db.collection("posts").doc(post.id);
         const current = await transaction.get(reference);
-        if (!current.exists || current.data()?.status !== "scheduled") {
-          return false;
-        }
+        if (!current.exists) return null;
+        const fresh = { ...current.data(), id: current.id } as Post;
+        if (!isPostDue(fresh, now)) return null;
         transaction.update(reference, { status: "publishing" });
-        return true;
+        return { ...fresh, status: "publishing" } as Post;
       }),
     graph: graphClient,
     getCreds: getMetaCredentials,
@@ -121,6 +137,7 @@ function defaultDeps(): PublishDeps {
 export async function publishDuePosts(
   now: Date = new Date(),
   deps: PublishDeps = defaultDeps(),
+  options: PublishOptions = {},
 ): Promise<PublishDueResult> {
   const creds = await deps.getCreds();
   if (!creds?.userAccessToken || !creds.igUserId) {
@@ -131,13 +148,35 @@ export async function publishDuePosts(
   }
   const { userAccessToken: token, igUserId } = creds;
 
+  const clock = deps.clock ?? Date.now;
+  const deadline = clock() + (options.budgetMs ?? DEFAULT_BUDGET_MS);
+
   const result: PublishDueResult = { attempted: 0, published: [], errors: [] };
-  const due = (await deps.listDue()).filter((post) => isDue(post, now));
+  const due = (await deps.listDue()).filter((post) => isPostDue(post, now));
 
   for (const listed of due) {
-    if (deps.claim && !(await deps.claim(listed))) continue;
+    // Time budget: stop claiming once a worst-case publish no longer fits.
+    // Unclaimed posts stay `scheduled` for the next cron run.
+    const needed =
+      listed.format === "reels"
+        ? REEL_POLL_TIMEOUT_MS + PUBLISH_MARGIN_MS
+        : PUBLISH_MARGIN_MS;
+    if (deadline - clock() < needed) break;
 
-    const post: Post = { ...listed, status: "publishing" };
+    let post: Post;
+    if (deps.claim) {
+      try {
+        const claimed = await deps.claim(listed, now);
+        if (!claimed) continue;
+        post = claimed;
+      } catch (error) {
+        // A claim failure on one post must not abort the whole run.
+        result.errors.push({ postId: listed.id, message: shortError(error, token) });
+        continue;
+      }
+    } else {
+      post = { ...listed, status: "publishing" };
+    }
     result.attempted += 1;
     let creationId: string | undefined;
     let publishId: string | undefined;
@@ -161,23 +200,16 @@ export async function publishDuePosts(
               post.caption,
             );
       if (post.format === "reels") {
-        await deps.graph.waitUntilContainerFinished(creationId, token);
+        const remaining = deadline - clock() - PUBLISH_MARGIN_MS;
+        await deps.graph.waitUntilContainerFinished(creationId, token, {
+          timeoutMs: Math.max(0, Math.min(REEL_POLL_TIMEOUT_MS, remaining)),
+        });
       }
       publishId = await deps.graph.publishContainer(
         igUserId,
         token,
         creationId,
       );
-
-      const done: Post = {
-        ...post,
-        status: "published",
-        metaMediaId: creationId,
-        metaPublishId: publishId,
-      };
-      delete done.publishError;
-      await deps.save(done);
-      result.published.push(post.id);
     } catch (error) {
       const message = shortError(error, token);
       result.errors.push({ postId: post.id, message });
@@ -193,6 +225,32 @@ export async function publishDuePosts(
         });
       } catch {
         // Persisting the failure also failed; surfaced via result.errors.
+      }
+      continue;
+    }
+
+    // Meta already published. Never mark `error` here (the retry button could
+    // duplicate the post): retry the `published` save once, and if it still
+    // fails leave the post in `publishing` (not retried automatically) and report it.
+    const done: Post = {
+      ...post,
+      status: "published",
+      metaMediaId: creationId,
+      metaPublishId: publishId,
+    };
+    delete done.publishError;
+    result.published.push(post.id);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await deps.save(done);
+        break;
+      } catch (error) {
+        if (attempt === 1) {
+          result.errors.push({
+            postId: post.id,
+            message: `Publicado no Instagram, mas falhou ao salvar o status: ${shortError(error, token)}`,
+          });
+        }
       }
     }
   }

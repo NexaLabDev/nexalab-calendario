@@ -238,23 +238,50 @@ export async function listFallbackAgencyPosts(): Promise<Post[]> {
 }
 
 /** Server-side post store for the publisher (local fallback only). */
-export async function claimFallbackPost(id: string): Promise<boolean> {
+export function isPostDue(
+  post: Pick<Post, "status" | "scheduledAt">,
+  now: Date,
+): boolean {
+  const at = Date.parse(post.scheduledAt);
+  return post.status === "scheduled" && !Number.isNaN(at) && at <= now.getTime();
+}
+
+/**
+ * Atomically moves scheduled → publishing, re-checking the fresh stored post
+ * (still scheduled and due at `now`). Returns the fresh claimed post, or null.
+ */
+export async function claimFallbackPost(
+  id: string,
+  now: Date = new Date(),
+): Promise<Post | null> {
   return serializeFallback(async () => {
     const posts = await readFallbackPosts();
     const post = posts.find((item) => item.id === id);
-    if (!post || post.status !== "scheduled") return false;
+    if (!post || !isPostDue(post, now)) return null;
     post.status = "publishing";
     await writeFallbackPosts(posts);
-    return true;
+    return { ...post };
   });
 }
 
+/**
+ * Persists the publish outcome. Only the publish-result fields are merged into
+ * the stored post, so concurrent edits (caption, schedule...) are not lost.
+ */
 export async function saveFallbackPost(post: Post): Promise<void> {
   return serializeFallback(async () => {
     const posts = await readFallbackPosts();
     const index = posts.findIndex((item) => item.id === post.id);
-    if (index >= 0) posts[index] = post;
-    else posts.unshift(post);
+    if (index < 0) {
+      posts.unshift(post);
+    } else {
+      const stored: Post = { ...posts[index], status: post.status };
+      for (const key of ["publishError", "metaMediaId", "metaPublishId"] as const) {
+        if (post[key] === undefined) delete stored[key];
+        else stored[key] = post[key];
+      }
+      posts[index] = stored;
+    }
     await writeFallbackPosts(posts);
   });
 }
