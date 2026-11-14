@@ -69,7 +69,7 @@ export default function LoginPage() {
         await auth.signOut();
         return;
       }
-      router.replace("/hoje");
+      router.replace("/calendario");
     } catch (err) {
       const code = typeof err === "object" && err && "code" in err ? String((err as { code: string }).code) : "";
       if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
@@ -86,7 +86,7 @@ export default function LoginPage() {
 
   function enterDemo() {
     loginDemo();
-    router.replace("/hoje");
+    router.replace("/calendario");
   }
 
   return (

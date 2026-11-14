@@ -34,7 +34,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     if (!user && !onLogin) router.replace("/login");
-    if (user && onLogin) router.replace("/hoje");
+    if (user && onLogin) router.replace("/calendario");
   }, [hydrated, user, onLogin, router]);
 
   const blocking =
