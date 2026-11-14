@@ -49,16 +49,19 @@ export async function GET(req: Request) {
   if (!code) return done(req, "missing_code");
 
   try {
-    const { accessToken, expiresIn } = await exchangeCodeForLongLivedToken(code);
+    const { accessToken, expiresIn, userId } =
+      await exchangeCodeForLongLivedToken(code);
     // Throws MetaWrongAccountError before anything is saved, so a wrong
     // account can never overwrite the stored nexalab.co credentials.
-    const { igUserId, pageId, username } =
-      await resolveInstagramAccount(accessToken);
+    const { igUserId, pageId, username } = await resolveInstagramAccount(
+      accessToken,
+      userId,
+    );
     await saveMetaCredentials({
       userAccessToken: accessToken,
       igUserId,
       ...(username ? { igUsername: username } : {}),
-      pageId,
+      ...(pageId ? { pageId } : {}),
       ...(expiresIn
         ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() }
         : {}),

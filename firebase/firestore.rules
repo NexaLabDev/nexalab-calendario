@@ -23,7 +23,8 @@ service cloud.firestore {
     }
 
     match /employees/{id} {
-      allow read: if isActiveMember();
+      // Own doc readable when signed in (avoids chicken-egg on first login).
+      allow read: if signedIn() && (request.auth.uid == id || isActiveMember());
       allow create, delete: if isAdmin();
       allow update: if isAdmin()
         || (signedIn()
@@ -34,7 +35,7 @@ service cloud.firestore {
     }
 
     match /settings/{id} {
-      allow read: if isActiveMember();
+      allow read: if signedIn();
       allow write: if isAdmin();
     }
 

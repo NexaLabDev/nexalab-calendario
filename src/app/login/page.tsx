@@ -76,8 +76,14 @@ export default function LoginPage() {
         setError("E-mail ou senha incorretos.");
       } else if (code === "auth/too-many-requests") {
         setError("Muitas tentativas. Aguarde um pouco e tente de novo.");
+      } else if (code === "permission-denied") {
+        setError("Sem permissão no Firestore. Publique as regras em firebase/firestore.rules.");
       } else {
-        setError("Não foi possível entrar. Tente de novo.");
+        setError(
+          code
+            ? `Não foi possível entrar (${code}).`
+            : "Não foi possível entrar. Tente de novo.",
+        );
       }
     } finally {
       setLoading(false);

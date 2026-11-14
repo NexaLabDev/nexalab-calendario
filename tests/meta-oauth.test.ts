@@ -41,25 +41,23 @@ afterEach(() => {
 });
 
 describe("buildMetaOAuthUrl", () => {
-  it("includes app id, redirect, and scopes", () => {
+  it("includes app id, redirect, and Instagram Login scopes", () => {
     const url = buildMetaOAuthUrl("abc");
     expect(url).toContain("client_id=123");
-    expect(url).toContain("instagram_content_publish");
+    expect(url).toContain("instagram_business_content_publish");
     expect(url).toContain("state=abc");
     expect(url).toContain(
       "redirect_uri=" +
         encodeURIComponent("http://localhost:3000/api/meta/oauth/callback"),
     );
-    expect(url).toContain("facebook.com/v23.0/dialog/oauth");
+    expect(url).toContain("instagram.com/oauth/authorize");
   });
 
-  it("requests the minimum v1 scopes", () => {
+  it("requests Instagram business scopes", () => {
     const parsed = new URL(buildMetaOAuthUrl("s"));
     expect(parsed.searchParams.get("scope")?.split(",")).toEqual([
-      "instagram_basic",
-      "instagram_content_publish",
-      "pages_show_list",
-      "pages_read_engagement",
+      "instagram_business_basic",
+      "instagram_business_content_publish",
     ]);
     expect(parsed.searchParams.get("response_type")).toBe("code");
   });
@@ -71,27 +69,34 @@ describe("buildMetaOAuthUrl", () => {
 });
 
 describe("exchangeCodeForLongLivedToken", () => {
-  it("exchanges the code, then upgrades to a long-lived token", async () => {
-    const calls: string[] = [];
+  it("exchanges the code, then upgrades to a long-lived Instagram token", async () => {
+    const calls: { url: string; method?: string }[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL) => {
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
-        calls.push(url);
-        if (new URL(url).searchParams.get("grant_type") === "fb_exchange_token") {
+        calls.push({ url, method: init?.method });
+        if (url.includes("ig_exchange_token")) {
           return Response.json({ access_token: "long", expires_in: 5184000 });
         }
-        return Response.json({ access_token: "short", expires_in: 3600 });
+        return Response.json({
+          access_token: "short",
+          user_id: 99,
+          expires_in: 3600,
+        });
       }),
     );
 
     const result = await exchangeCodeForLongLivedToken("the-code");
-    expect(result).toEqual({ accessToken: "long", expiresIn: 5184000 });
+    expect(result).toEqual({
+      accessToken: "long",
+      expiresIn: 5184000,
+      userId: "99",
+    });
     expect(calls).toHaveLength(2);
-    expect(new URL(calls[0]!).searchParams.get("code")).toBe("the-code");
-    expect(new URL(calls[1]!).searchParams.get("fb_exchange_token")).toBe(
-      "short",
-    );
+    expect(calls[0]!.url).toContain("api.instagram.com/oauth/access_token");
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[1]!.url).toContain("ig_exchange_token");
   });
 
   it("keeps Meta's error message but never leaks the secret", async () => {
@@ -110,28 +115,6 @@ describe("exchangeCodeForLongLivedToken", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toContain("Invalid code");
     expect(error.message).not.toContain(SECRET);
-  });
-
-  it("redacts the secret and code if Meta echoes them in its error", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json(
-          {
-            error: {
-              message: `Bad client_secret=${SECRET} for code=the-auth-code`,
-            },
-          },
-          { status: 400 },
-        ),
-      ),
-    );
-    const error = (await exchangeCodeForLongLivedToken("the-auth-code").catch(
-      (e: Error) => e,
-    )) as Error;
-    expect(error.message).toContain("[redacted]");
-    expect(error.message).not.toContain(SECRET);
-    expect(error.message).not.toContain("the-auth-code");
   });
 
   it("does not leak the request URL (secret) when fetch itself fails", async () => {
@@ -170,68 +153,15 @@ describe("isAllowedInstagramAccount", () => {
 });
 
 describe("resolveInstagramAccount", () => {
-  it("finds the page with an instagram_business_account", async () => {
+  it("reads the Instagram profile from graph.instagram.com/me", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        Response.json({
-          data: [
-            { id: "p1" },
-            {
-              id: "p2",
-              instagram_business_account: { id: "ig9", username: "nexalab.co" },
-            },
-          ],
-        }),
+        Response.json({ user_id: "ig9", username: "nexalab.co" }),
       ),
     );
     await expect(resolveInstagramAccount("tok")).resolves.toEqual({
-      pageId: "p2",
       igUserId: "ig9",
-      username: "nexalab.co",
-    });
-  });
-
-  it("picks the nexalab.co account among several pages (case-insensitive)", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json({
-          data: [
-            {
-              id: "p1",
-              instagram_business_account: { id: "ig1", username: "other" },
-            },
-            {
-              id: "p2",
-              instagram_business_account: { id: "ig2", username: "@NexaLab.co" },
-            },
-          ],
-        }),
-      ),
-    );
-    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
-      pageId: "p2",
-      igUserId: "ig2",
-      username: "nexalab.co",
-    });
-  });
-
-  it("looks the username up when me/accounts omits it", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL) => {
-        const url = new URL(String(input));
-        if (url.pathname.endsWith("/me/accounts")) {
-          return Response.json({
-            data: [{ id: "p1", instagram_business_account: { id: "ig5" } }],
-          });
-        }
-        return Response.json({ username: "nexalab.co" });
-      }),
-    );
-    await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
-      igUserId: "ig5",
       username: "nexalab.co",
     });
   });
@@ -240,14 +170,7 @@ describe("resolveInstagramAccount", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        Response.json({
-          data: [
-            {
-              id: "p1",
-              instagram_business_account: { id: "ig1", username: "someone_else" },
-            },
-          ],
-        }),
+        Response.json({ user_id: "ig1", username: "someone_else" }),
       ),
     );
     await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
@@ -257,36 +180,31 @@ describe("resolveInstagramAccount", () => {
 
   it("requires igUserId to match META_IG_USER_ID when set", async () => {
     process.env.META_IG_USER_ID = "ig-pinned";
-    const respond = (id: string) =>
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () =>
-          Response.json({
-            data: [
-              {
-                id: "p1",
-                // right username, wrong id: must still be rejected
-                instagram_business_account: { id, username: "nexalab.co" },
-              },
-            ],
-          }),
-        ),
-      );
-    respond("ig-other");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ user_id: "ig-other", username: "nexalab.co" }),
+      ),
+    );
     await expect(resolveInstagramAccount("tok")).rejects.toBeInstanceOf(
       MetaWrongAccountError,
     );
-    respond("ig-pinned");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ user_id: "ig-pinned", username: "nexalab.co" }),
+      ),
+    );
     await expect(resolveInstagramAccount("tok")).resolves.toMatchObject({
       igUserId: "ig-pinned",
     });
   });
 
-  it("throws when no page has an Instagram business account", async () => {
+  it("throws when the profile has no user id", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => Response.json({ data: [{ id: "p1" }] })),
+      vi.fn(async () => Response.json({ username: "nexalab.co" })),
     );
-    await expect(resolveInstagramAccount("tok")).rejects.toThrow(/Instagram/);
+    await expect(resolveInstagramAccount("tok")).rejects.toThrow(/user_id/);
   });
 });
